@@ -176,4 +176,5 @@ class Registry:
         )
 
     def loaded_schemas(self) -> str:
-        return self._schemas(self.loaded)
+        """Schemas to re-inject after compaction; core tools are already in the fixed `tools` array."""
+        return self._schemas([n for n in self.loaded if n not in CORE_TOOLS])

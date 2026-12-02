@@ -54,11 +54,20 @@ def truncate(text: str, limit: int) -> str:
     return f"{text[:head]}\n[... {cut} characters truncated ...]\n{text[-tail:]}"
 
 
+# Only these variables reach the agent's processes: no API keys or other secrets of the harness.
+SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER")
+
+
+def child_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k in SAFE_ENV}
+
+
 def run_process(argv: list[str], cwd: Path, timeout: float, stdin: str | None = None) -> str:
     """Run without a shell in its own process group; on timeout SIGTERM, then SIGKILL the group."""
     proc = subprocess.Popen(
         argv,
         cwd=cwd,
+        env=child_env(),
         stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

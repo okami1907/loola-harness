@@ -109,3 +109,29 @@ def test_all_schemas_are_objects_and_skills_reference_real_tools() -> None:
 def test_parse_skill_front_matter() -> None:
     skill = parse_skill("---\nname: s\ndescription: d\ntools: [a, b]\n---\nBody\n")
     assert (skill.name, skill.tools, skill.body) == ("s", ["a", "b"], "Body")
+
+
+def test_loaded_schemas_skip_core_tools(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    reg.load_skill("python-debugging")
+    schemas = reg.loaded_schemas()
+    assert '"name": "run_pytest"' in schemas and '"name": "read_file"' not in schemas
+
+
+def test_child_processes_do_not_see_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-not-a-real-key")
+    out = run_process(["bash", "-c", "env"], tmp_path, timeout=10)
+    assert "sk-test-not-a-real-key" not in out and "PATH=" in out
+
+
+def test_load_dotenv_does_not_touch_os_environ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from harness.config import load_dotenv
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "from-env")
+    (tmp_path / ".env").write_text("LLM_API_KEY=sk-test-dotenv\nLLM_MODEL=from-file\n")
+    values = load_dotenv(tmp_path / ".env")
+    assert values["LLM_API_KEY"] == "sk-test-dotenv" and values["LLM_MODEL"] == "from-env"
+    assert "LLM_API_KEY" not in os.environ

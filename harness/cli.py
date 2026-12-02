@@ -18,9 +18,8 @@ def main() -> None:
     parser.add_argument("--workdir", type=Path, default=Path.cwd())
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    load_dotenv()
     try:
-        cfg = Config.from_env()
+        cfg = Config.from_env(load_dotenv())
     except ConfigError as e:
         sys.exit(f"config error: {e}")
     result = Agent(cfg, OpenAIChat(cfg), args.workdir).run(args.task)

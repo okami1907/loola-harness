@@ -187,8 +187,10 @@ class Agent:
         """Ground truth of what was changed, so a summary cannot forget earlier edits."""
         if not (self.workdir / ".git").exists():
             return ""
-        out = run_process(["git", "status", "--short"], self.workdir, self.cfg.command_timeout)
-        return truncate(out.removeprefix("Exit code: 0\n").strip(), 2000)
+        status = run_process(["git", "status", "--short"], self.workdir, self.cfg.command_timeout)
+        diff = run_process(["git", "diff", "-U0", "--no-color"], self.workdir, self.cfg.command_timeout)
+        text = status.removeprefix("Exit code: 0\n") + diff.removeprefix("Exit code: 0\n")
+        return truncate(text.strip("\n"), 2500)
 
     def _run_call(self, call: dict[str, Any]) -> str:
         fn = call.get("function") or {}

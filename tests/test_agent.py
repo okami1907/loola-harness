@@ -136,10 +136,36 @@ def test_compact_keeps_head_and_recent_pairs_and_fits_target() -> None:
 def test_compaction_note_carries_git_status(tmp_path: Path) -> None:
     import subprocess
 
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     (tmp_path / "fixed.py").write_text("x = 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=tmp_path, check=True)
+    (tmp_path / "fixed.py").write_text("x = 2\n")
+    (tmp_path / "new.py").write_text("y = 1\n")
     note = Agent(CFG, FakeLLM([reply(content="S")]), tmp_path)._compact(_history(20, 600), context=0)
-    assert note is not None and "?? fixed.py" in note[2]["content"]
+    assert note is not None
+    content = note[2]["content"]
+    assert (
+        "M fixed.py" in content and "?? new.py" in content and "+x = 2" in content
+    )  # what changed, not only where
+
+
+def test_second_compaction_carries_over_the_first_summary() -> None:
+    first = Compactor(window=4000).compact(_history(20, 600), summarize=lambda h: "FIXED parser and stock")
+    assert first is not None
+    second_history = [*first, *_history(20, 600)[2:]]
+    seen: list[list[dict[str, Any]]] = []
+
+    def summarize(history: list[dict[str, Any]]) -> str:
+        seen.append(history)
+        return "new"
+
+    Compactor(window=4000).compact(second_history, summarize=summarize)
+    assert "FIXED parser and stock" in str(seen[0])  # the LLM sees the previous summary...
+    assert "carry over every item" in SUMMARY_PROMPT  # ...and is told to keep it
+    fallback = deterministic_summary(second_history[2:], limit=5000)
+    assert "FIXED parser and stock" in fallback  # the deterministic fallback keeps it whole
 
 
 def test_compact_falls_back_to_deterministic_summary() -> None:

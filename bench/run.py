@@ -119,8 +119,7 @@ def main() -> None:
     parser.add_argument("--no-window-limit", action="store_true", help="Do not stop on prompt > window.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    load_dotenv(ROOT / ".env")
-    cfg = Config.from_env()
+    cfg = Config.from_env(load_dotenv(ROOT / ".env"))
     window = None if args.no_window_limit else cfg.context_window
     limit = "nolimit" if window is None else window
     label = args.label or f"{args.fixture}-{args.variant}-{limit}"

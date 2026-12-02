@@ -50,13 +50,18 @@ class Config:
             raise ConfigError(f"invalid numeric setting: {e}") from e
 
 
-def load_dotenv(path: Path = Path(".env")) -> None:
-    """Minimal .env loader: KEY=VALUE lines; existing environment variables win."""
-    if not path.is_file():
-        return
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+def load_dotenv(path: Path = Path(".env")) -> dict[str, str]:
+    """Settings from `.env` merged under the process environment (which wins).
+
+    The values are returned, not written into `os.environ`, so child processes (the agent's bash) never
+    inherit the API key from `.env`.
+    """
+    values: dict[str, str] = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip("'\"")
+    return {**values, **os.environ}

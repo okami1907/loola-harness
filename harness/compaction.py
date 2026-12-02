@@ -24,7 +24,9 @@ SUMMARY_PROMPT = (
     "Context is running out. Summarize the work so far for yourself, so you can continue without the "
     "earlier messages. Include: the goal and its remaining steps; files read and what matters in them; "
     "changes made (file, function, what changed); commands run and their key results; errors and dead "
-    "ends to avoid; skills and tools you use. Be specific and terse. Plain text, no tool calls."
+    "ends to avoid; skills and tools you use. If an earlier summary exists, carry over every item of it "
+    "(especially each bug fixed and each file changed): it is the only record of that work. "
+    "Be specific and terse. Plain text, no tool calls."
 )
 SUMMARY_HEADER = "[Summary of earlier steps, written to free context. The original messages were removed.]"
 
@@ -50,7 +52,9 @@ def deterministic_summary(middle: list[Message], limit: int) -> str:
     lines: list[str] = []
     for msg in middle:
         if msg["role"] == "user":
-            lines.append(f"- note: {str(msg['content'])[:300]}")
+            text = str(msg["content"])
+            # An earlier summary is the only record of older work: keep it whole.
+            lines.append(text if text.startswith(SUMMARY_HEADER) else f"- note: {text[:300]}")
         if msg["role"] != "assistant":
             continue
         if msg.get("content"):
@@ -113,9 +117,8 @@ class Compactor:
         summary = summary[:limit] if summary else deterministic_summary(middle, limit)
         note = f"{SUMMARY_HEADER}\n{summary}"
         if workspace_state:
-            note += (
-                f"\n\nFiles changed since the task started (git status, from the harness):\n{workspace_state}"
-            )
+            header = "Changes since the task started (git status and diff, by the harness):"
+            note += f"\n\n{header}\n{workspace_state}"
         if loaded_schemas:
             note += f"\n\nCatalog tools loaded earlier (still callable via call_tool):\n{loaded_schemas}"
         log.info("compacted %d messages into a summary; kept %d recent", len(middle), len(tail))
