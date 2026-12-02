@@ -41,6 +41,9 @@ message without tool calls."""
 META_NAMES = {t["function"]["name"] for t in META_TOOLS}
 LOOP_WINDOW, LOOP_WARN, LOOP_STOP = 10, 3, 5  # identical calls+results within the last N turns
 SUMMARY_ANSWER_TOKENS = 1000
+# Carry an unfinished skill's procedure only if it costs <= 5% of the window: half of the 10% summary budget,
+# so the verbatim tail is not squeezed (the full 830-token set in v6 cost extra re-reads).
+SKILL_SHARE = 0.05
 
 
 class BashArgs(BaseModel):
@@ -112,7 +115,8 @@ class Agent:
             result.turns = turn
             context = self._context_tokens(messages, last_prompt, last_len)
             if self.compactor.needed(context):
-                compacted = self._compact(messages, context)
+                carried = self.registry.unfinished_procedures(int(SKILL_SHARE * self.cfg.context_window))
+                compacted = self._compact(messages, context, carried)
                 if compacted is None or self.compactor.needed(self._context_tokens(compacted, None, 0)):
                     result.status = "context_exhausted"
                     return result
@@ -121,8 +125,8 @@ class Agent:
                 result.journal.append(compacted[2])  # the summary note (after system + task)
                 result.compactions += 1
                 last_prompt = None
-                # Skill procedures were summarized away: the gate must show them again before their tools run.
-                self.registry.loaded_skills.clear()
+                # Only carried-over procedures stay loaded; the gate shows the others again.
+                self.registry.loaded_skills.intersection_update(carried)
 
             try:
                 reply = self.llm.chat(messages, self.tools)
@@ -168,7 +172,12 @@ class Agent:
             return estimate_tokens(self.tools) + estimate_tokens(messages)
         return last_prompt + estimate_tokens(messages[last_len:])
 
-    def _compact(self, messages: list[dict[str, Any]], context: int) -> list[dict[str, Any]] | None:
+    def _compact(
+        self,
+        messages: list[dict[str, Any]],
+        context: int,
+        carried: list[str] = (),  # type: ignore[assignment]
+    ) -> list[dict[str, Any]] | None:
         def summarize(history: list[dict[str, Any]]) -> str:
             # Same prefix (system, tools, history) as the main loop, so the provider's prompt cache hits.
             request = [*history, {"role": "user", "content": SUMMARY_PROMPT}]
@@ -178,9 +187,15 @@ class Agent:
         fits = context + estimate_tokens(SUMMARY_PROMPT) + SUMMARY_ANSWER_TOKENS < self.cfg.context_window
         schemas = self.registry.loaded_schemas()
         state = self._workspace_state()
-        fixed = estimate_tokens(self.tools) + (len(schemas) + len(state)) // 4
+        skills = "\n\n".join(f"## {n}\n{self.registry.skills[n].body}" for n in carried)
+        fixed = estimate_tokens(self.tools) + (len(schemas) + len(state) + len(skills)) // 4
         return self.compactor.compact(
-            messages, summarize if fits else None, schemas, workspace_state=state, fixed_tokens=fixed
+            messages,
+            summarize if fits else None,
+            schemas,
+            workspace_state=state,
+            skill_procedures=skills,
+            fixed_tokens=fixed,
         )
 
     def _workspace_state(self) -> str:

@@ -31,6 +31,7 @@ class Skill:
     description: str
     tools: list[str]
     body: str
+    final: str = ""  # the tool whose success completes the skill's procedure
 
 
 def parse_skill(text: str) -> Skill:
@@ -42,7 +43,7 @@ def parse_skill(text: str) -> Skill:
         key, _, value = line.partition(":")
         meta[key.strip()] = value.strip()
     tools = [t.strip() for t in meta.get("tools", "").strip("[]").split(",") if t.strip()]
-    return Skill(meta["name"], meta["description"], tools, m.group(2).strip())
+    return Skill(meta["name"], meta["description"], tools, m.group(2).strip(), meta.get("final", ""))
 
 
 def load_skills(directory: Path = SKILLS_DIR) -> dict[str, Skill]:
@@ -120,6 +121,7 @@ class Registry:
     skills: dict[str, Skill] = field(default_factory=load_skills)
     loaded: list[str] = field(default_factory=list)  # catalog tools whose schemas the model has seen
     loaded_skills: set[str] = field(default_factory=set)
+    completed_skills: set[str] = field(default_factory=set)
 
     def _mark_loaded(self, names: list[str]) -> None:
         self.loaded.extend(n for n in names if n not in self.loaded)
@@ -161,7 +163,18 @@ class Registry:
         gate = self._skill_gate(tool.name)
         if gate:
             return gate
-        return execute(tool, self.workdir, arguments)
+        output = execute(tool, self.workdir, arguments)
+        if not output.startswith("Error"):
+            self.completed_skills.update(s.name for s in self.skills.values() if s.final == tool.name)
+        return output
+
+    def unfinished_procedures(self, budget_tokens: int) -> list[str]:
+        """Loaded skills whose final tool has not succeeded yet, if their text fits the budget."""
+        names = sorted(
+            n for n in self.loaded_skills if self.skills[n].final and n not in self.completed_skills
+        )
+        size = sum(len(self.skills[n].body) for n in names) // 4
+        return names if size <= budget_tokens else []
 
     def _skill_gate(self, name: str) -> str:
         """A skill's tools run only after its procedure is in context; otherwise load it and ask to retry."""

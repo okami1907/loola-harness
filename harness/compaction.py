@@ -101,6 +101,7 @@ class Compactor:
         summarize: Callable[[list[Message]], str] | None,
         loaded_schemas: str = "",
         workspace_state: str = "",
+        skill_procedures: str = "",
         fixed_tokens: int = 0,
     ) -> list[Message] | None:
         parts = self.split(messages, fixed_tokens)
@@ -119,6 +120,8 @@ class Compactor:
         if workspace_state:
             header = "Changes since the task started (git status and diff, by the harness):"
             note += f"\n\n{header}\n{workspace_state}"
+        if skill_procedures:
+            note += f"\n\nUnfinished skill procedures (still in force, by the harness):\n{skill_procedures}"
         if loaded_schemas:
             note += f"\n\nCatalog tools loaded earlier (still callable via call_tool):\n{loaded_schemas}"
         log.info("compacted %d messages into a summary; kept %d recent", len(middle), len(tail))

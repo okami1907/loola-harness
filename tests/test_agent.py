@@ -203,7 +203,10 @@ def test_agent_compacts_with_cache_friendly_summary_request(tmp_path: Path) -> N
     assert summary_request[-1]["content"] == SUMMARY_PROMPT
     after = llm.requests[6][0]
     assert after[2]["content"].startswith(SUMMARY_HEADER) and "SUMMARY" in after[2]["content"]
-    assert agent.registry.loaded_skills == set()  # gate shows skill procedures again
+    assert agent.registry.loaded_skills == {
+        "release-notes"
+    }  # unfinished and small: carried over, gate stays open
+    assert "# Release notes" in after[2]["content"]
     assert [e["turn"] for e in result.journal if e.get("event") == "compaction"] == [6]
     assert sum(1 for m in result.journal if m.get("role") == "tool") == 6  # nothing lost from the journal
 
@@ -275,3 +278,24 @@ def test_tools_array_is_identical_on_every_request(tmp_path: Path) -> None:
     assert len(set(llm.tools_seen)) == 1
     names = {t["function"]["name"] for t in json.loads(llm.tools_seen[0])}
     assert names == {"bash", "search_tools", "load_skill", "call_tool", "read_file", "edit_file", "grep"}
+
+
+def test_only_unfinished_skill_procedures_are_carried_over(tmp_path: Path) -> None:
+    from harness.registry import Registry
+
+    reg = Registry(tmp_path)
+    reg.load_skill("release-notes")
+    reg.load_skill("python-debugging")  # no final tool: never carried, gate resets as before
+    assert reg.unfinished_procedures(budget_tokens=400) == ["release-notes"]
+    assert reg.unfinished_procedures(budget_tokens=100) == []  # does not fit the budget
+    agent = Agent(dataclasses.replace(CFG, context_window=8000), FakeLLM([reply(content="S")]), tmp_path, reg)
+    note = agent._compact(_history(20, 600), context=0, carried=["release-notes"])
+    assert (
+        note is not None
+        and "# Release notes" in note[2]["content"]
+        and "# Python debugging" not in note[2]["content"]
+    )
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n")
+    args = {"version": "1.0.1", "section": "Fixed", "date": "2026-12-02", "entries": ["`a`: b"]}
+    assert reg.call_tool("changelog_add", args).startswith("added")  # the final tool succeeded
+    assert reg.unfinished_procedures(budget_tokens=400) == []  # completed: nothing to carry
