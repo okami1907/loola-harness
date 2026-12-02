@@ -1,0 +1,9 @@
+[project]
+name = "inventory"
+version = "1.2.0"
+description = "Small inventory and order-processing toolkit."
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
