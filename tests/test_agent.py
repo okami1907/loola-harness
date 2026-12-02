@@ -73,7 +73,19 @@ def test_identical_calls_warn_then_stop(tmp_path: Path) -> None:
     llm = FakeLLM([reply(call(i, "bash", {"command": "true"})) for i in range(6)])
     result = Agent(CFG, llm, tmp_path).run("task")
     assert result.status == "loop" and result.turns == 5
-    assert "repeated 3 times" in result.messages[7]["content"]
+    assert "made 3 times recently" in result.messages[7]["content"]
+
+
+def test_meta_tool_called_through_call_tool_with_namespace(tmp_path: Path) -> None:
+    bad = call(1, "call_tool", {"name": "functions.bash", "arguments": {"command": "echo hi"}})
+    msgs = Agent(CFG, FakeLLM([reply(bad), reply(content="ok")]), tmp_path).run("task").messages
+    assert msgs[3]["content"] == "Exit code: 0\nhi\n"
+
+
+def test_alternating_calls_are_detected_as_loop(tmp_path: Path) -> None:
+    cmds = ["ls", "pwd"] * 5
+    llm = FakeLLM([reply(call(i, "bash", {"command": c})) for i, c in enumerate(cmds)])
+    assert Agent(CFG, llm, tmp_path).run("task").status == "loop"
 
 
 def test_llm_error_stops_with_status(tmp_path: Path) -> None:

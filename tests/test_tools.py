@@ -47,7 +47,11 @@ def test_registry_search_and_skill_mark_tools_loaded(tmp_path: Path) -> None:
 def test_call_tool_returns_errors_to_model(tmp_path: Path) -> None:
     reg = Registry(tmp_path)
     assert "Closest matches: ['read_file'" in reg.call_tool("read_fil", {})
-    assert reg.call_tool("read_file", {}).startswith("Error: invalid arguments for read_file: path")
+    invalid = reg.call_tool("read_file", {})
+    assert invalid.startswith("Error: invalid arguments for read_file: path") and '"start_line"' in invalid
+    assert (
+        reg.call_tool("functions.read_file", {"path": "missing.txt"}) == "Error: file not found: missing.txt"
+    )
     assert reg.call_tool("read_file", {"path": "missing.txt"}) == "Error: file not found: missing.txt"
     assert "outside the workspace" in reg.call_tool("read_file", {"path": "../x"})
 

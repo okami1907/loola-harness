@@ -18,7 +18,7 @@ class Config:
     api_key: str
     model: str
     context_window: int = 16384
-    max_turns: int = 40
+    max_turns: int = 60
     max_total_tokens: int = 2_000_000
     tool_output_limit: int = 8000  # characters kept per tool result
     http_timeout: float = 120.0

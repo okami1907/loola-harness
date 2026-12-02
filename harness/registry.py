@@ -80,8 +80,13 @@ META_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+def normalize_name(name: str) -> str:
+    """Models sometimes prefix tool names with their namespace, e.g. `functions.read_file`."""
+    return name.removeprefix("functions.").strip()
+
+
 def skills_index(skills: dict[str, Skill]) -> str:
-    return "\n".join(f"- {s.name}: {s.description}" for s in skills.values())
+    return "\n".join(f"- {s.name}: {s.description} (tools: {', '.join(s.tools)})" for s in skills.values())
 
 
 def execute(tool: Tool, workdir: Path, arguments: dict[str, Any]) -> str:
@@ -90,7 +95,8 @@ def execute(tool: Tool, workdir: Path, arguments: dict[str, Any]) -> str:
         args = tool.args.model_validate(arguments)
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, x['loc'])) or '(root)'}: {x['msg']}" for x in e.errors())
-        return f"Error: invalid arguments for {tool.name}: {problems}"
+        schema = json.dumps(tool.schema()["function"]["parameters"])
+        return f"Error: invalid arguments for {tool.name}: {problems}. Expected schema: {schema}"
     try:
         return tool.func(workdir, args)
     except ToolError as e:
@@ -138,7 +144,7 @@ class Registry:
         )
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
-        tool = self.catalog.get(name)
+        tool = self.catalog.get(normalize_name(name))
         if tool is None:
             hint = difflib.get_close_matches(name, list(self.catalog), n=3)
             return f"Error: unknown tool '{name}'. Closest matches: {hint}. Use search_tools to find tools."
