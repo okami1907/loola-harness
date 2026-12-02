@@ -34,3 +34,20 @@ def test_checker_accepts_qualified_module_names_and_rejects_buggy_code(tmp_path:
         "changelog_modules": True,
         "old_section_intact": True,
     }
+
+
+class _Resp:
+    ok, status_code = True, 200
+
+    def json(self) -> dict:
+        return {"usage": {"prompt_tokens": 20, "completion_tokens": 1}}
+
+
+def test_meter_rejects_requests_larger_than_window_like_a_provider() -> None:
+    from bench.meter import Meter
+
+    meter = Meter(window=10)
+    resp = meter._post(lambda url, **kw: _Resp(), "http://llm.invalid", json={"messages": []})
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "context_length_exceeded"
+    assert meter.overflows == 1 and meter.records[0]["rejected"]
+    assert Meter(window=None)._post(lambda url, **kw: _Resp(), "u", json={}).status_code == 200

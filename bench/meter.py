@@ -1,7 +1,8 @@
 """One measuring point for both variants: a wrapper around `requests.post`.
 
 Records usage per LLM call, the byte-stable prefix of the request (why the cache hits or misses)
-and enforces the simulated context window.
+and enforces the simulated context window: a request larger than the window gets the HTTP 400 a real
+provider would return, and its tokens are not counted.
 """
 
 from __future__ import annotations
@@ -17,8 +18,13 @@ from unittest import mock
 import requests
 
 
-class ContextOverflow(RuntimeError):
-    pass
+def context_length_exceeded(url: str, prompt: int, window: int) -> requests.Response:
+    """What a provider with a `window`-token context returns: HTTP 400, nothing generated, nothing billed."""
+    resp = requests.Response()
+    resp.status_code, resp.url = 400, url
+    error = {"code": "context_length_exceeded", "message": f"prompt has {prompt} tokens, window is {window}"}
+    resp._content = json.dumps({"error": error}).encode()
+    return resp
 
 
 def request_parts(payload: dict[str, Any]) -> list[str]:
@@ -67,12 +73,17 @@ class Meter:
                 "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
                 "prefix_kept": round(prefix_kept(self._prev, parts), 4),
                 "latency_s": round(time.monotonic() - start, 2),
+                "rejected": bool(self.window and prompt > self.window),
             }
         )
         self._prev = parts
-        if self.window and prompt > self.window:
-            raise ContextOverflow(f"prompt_tokens {prompt} > context window {self.window}")
+        if self.records[-1]["rejected"]:
+            return context_length_exceeded(url, prompt, self.window or 0)
         return resp
+
+    @property
+    def overflows(self) -> int:
+        return sum(r["rejected"] for r in self.records)
 
     @contextmanager
     def install(self) -> Iterator[Meter]:

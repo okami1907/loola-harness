@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 import requests
 
 from bench.check import check
-from bench.meter import ContextOverflow, Meter
+from bench.meter import Meter
 from bench.variants import VARIANTS
 from harness.config import Config, load_dotenv
 
@@ -31,6 +32,16 @@ TASK = (
 )
 
 log = logging.getLogger("bench")
+
+
+def code_version() -> dict[str, object]:
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
+    return {"git_sha": git("rev-parse", "--short", "HEAD"), "git_dirty": bool(git("status", "--porcelain"))}
+
+
+CODE_VERSION = code_version()  # taken once at start: all runs of one invocation share it
 
 
 def prepare_workdir(fixture: Path) -> Path:
@@ -52,16 +63,16 @@ def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, w
     with (out_dir / f"run{index}.log").open("w") as transcript, meter.install():
         try:
             outcome = VARIANTS[variant](TASK, workdir, cfg, transcript)
-        except ContextOverflow as e:
-            outcome = {"status": "context_overflow", "error": str(e)}
         except requests.RequestException as e:
             outcome = {"status": "llm_error", "error": type(e).__name__}
+    if meter.overflows and outcome["status"] != "done":
+        outcome["status"] = "context_overflow"
     wall = time.monotonic() - start
     verdict = check(workdir, fixture)
-    recs = meter.records
+    billed = [r for r in meter.records if not r["rejected"]]
     with (out_dir / f"run{index}.jsonl").open("w") as f:
-        f.writelines(json.dumps(r) + "\n" for r in recs)
-    prompt = sum(r["prompt_tokens"] for r in recs)
+        f.writelines(json.dumps(r) + "\n" for r in meter.records)
+    prompt = sum(r["prompt_tokens"] for r in billed)
     row = {
         "label": label,
         "variant": variant,
@@ -69,16 +80,19 @@ def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, w
         "run": index,
         "window": window,
         **outcome,
-        "success": all(verdict.values()),
+        "success": outcome["status"] == "done" and all(verdict.values()),
         "check": verdict,
-        "llm_calls": len(recs),
+        "llm_calls": len(billed),
+        "http_errors": sum(r["status"] != 200 for r in meter.records) - meter.overflows,
         "prompt_tokens": prompt,
-        "completion_tokens": sum(r["completion_tokens"] for r in recs),
-        "cached_tokens": sum(r["cached_tokens"] for r in recs),
-        "peak_prompt_tokens": max((r["prompt_tokens"] for r in recs), default=0),
-        "prefix_kept_mean": round(statistics.fmean(r["prefix_kept"] for r in recs[1:]), 4)
-        if len(recs) > 1
+        "completion_tokens": sum(r["completion_tokens"] for r in billed),
+        "cached_tokens": sum(r["cached_tokens"] for r in billed),
+        "peak_prompt_tokens": max((r["prompt_tokens"] for r in billed), default=0),
+        "prefix_kept_mean": round(statistics.fmean(r["prefix_kept"] for r in billed[1:]), 4)
+        if len(billed) > 1
         else None,
+        **CODE_VERSION,
+        "finished_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "wall_s": round(wall, 1),
         "workdir": str(workdir),
     }

@@ -12,13 +12,18 @@ from typing import Any
 
 from harness.config import Config
 from harness.registry import execute, load_skills
+from harness.tools.base import truncate
 from harness.tools.catalog import CATALOG
 
 SKILLS_PROMPT = "\n\nBesides `bash` you have all catalog tools listed in `tools`.\n\n# Skills\n\n"
 
 
 def run_baseline(task: str, workdir: Path, cfg: Config, log: io.TextIOBase) -> dict[str, Any]:
-    """The original loop untouched; only module attributes are replaced (config, tool catalog, skills)."""
+    """The original loop untouched; only module attributes are replaced.
+
+    Replaced: config, tool catalog, skills in the system prompt, MAX_TURNS, and the same tool-output limit
+    as the new harness, so token differences come from tool loading and compaction, not from truncation.
+    """
     import baseline.agent as b
 
     b = importlib.reload(b)
@@ -32,8 +37,10 @@ def run_baseline(task: str, workdir: Path, cfg: Config, log: io.TextIOBase) -> d
 
     def call_tool(name: str, arguments: dict[str, Any]) -> str:
         if name in CATALOG:
-            return execute(CATALOG[name], workdir, arguments)
-        return original_call_tool(name, arguments)
+            output = execute(CATALOG[name], workdir, arguments)
+        else:
+            output = original_call_tool(name, arguments)
+        return truncate(output, cfg.tool_output_limit)
 
     b.call_tool = call_tool
     cwd = os.getcwd()
@@ -56,7 +63,7 @@ def run_harness(task: str, workdir: Path, cfg: Config, log: io.TextIOBase) -> di
     from harness.llm import OpenAIChat
 
     result = Agent(cfg, OpenAIChat(cfg), workdir).run(task)
-    log.write(json.dumps(result.messages, indent=1, ensure_ascii=False))
+    log.write(json.dumps(result.journal, indent=1, ensure_ascii=False))  # append-only, survives compaction
     return {"status": result.status, "compactions": result.compactions}
 
 
