@@ -21,7 +21,7 @@ from bench.variants import VARIANTS
 from harness.config import Config, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURE = ROOT / "bench" / "fixtures" / "inventory"
+FIXTURES = ROOT / "bench" / "fixtures"
 RESULTS = ROOT / "runs"
 TASK = (
     "The Python project in the current directory has failing tests.\n"
@@ -33,9 +33,9 @@ TASK = (
 log = logging.getLogger("bench")
 
 
-def prepare_workdir() -> Path:
+def prepare_workdir(fixture: Path) -> Path:
     workdir = Path(tempfile.mkdtemp(prefix="bench-")) / "inventory"
-    shutil.copytree(FIXTURE, workdir, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+    shutil.copytree(fixture, workdir, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
     for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-qm", "initial"]):
         env = {"GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.invalid"}
         env |= {"GIT_COMMITTER_NAME": "bench", "GIT_COMMITTER_EMAIL": "bench@example.invalid"}
@@ -43,8 +43,8 @@ def prepare_workdir() -> Path:
     return workdir
 
 
-def run_once(variant: str, label: str, index: int, cfg: Config, window: int | None) -> dict:
-    workdir = prepare_workdir()
+def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, window: int | None) -> dict:
+    workdir = prepare_workdir(fixture)
     meter = Meter(window)
     out_dir = RESULTS / label
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +57,7 @@ def run_once(variant: str, label: str, index: int, cfg: Config, window: int | No
         except requests.RequestException as e:
             outcome = {"status": "llm_error", "error": type(e).__name__}
     wall = time.monotonic() - start
-    verdict = check(workdir, FIXTURE)
+    verdict = check(workdir, fixture)
     recs = meter.records
     with (out_dir / f"run{index}.jsonl").open("w") as f:
         f.writelines(json.dumps(r) + "\n" for r in recs)
@@ -65,6 +65,7 @@ def run_once(variant: str, label: str, index: int, cfg: Config, window: int | No
     row = {
         "label": label,
         "variant": variant,
+        "fixture": fixture.name,
         "run": index,
         "window": window,
         **outcome,
@@ -75,7 +76,7 @@ def run_once(variant: str, label: str, index: int, cfg: Config, window: int | No
         "completion_tokens": sum(r["completion_tokens"] for r in recs),
         "cached_tokens": sum(r["cached_tokens"] for r in recs),
         "peak_prompt_tokens": max((r["prompt_tokens"] for r in recs), default=0),
-        "stable_prefix_mean": round(statistics.fmean(r["stable_prefix"] for r in recs[1:]), 4)
+        "prefix_kept_mean": round(statistics.fmean(r["prefix_kept"] for r in recs[1:]), 4)
         if len(recs) > 1
         else None,
         "wall_s": round(wall, 1),
@@ -99,6 +100,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=sorted(VARIANTS), required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--fixture", default="inventory", help="Directory name under bench/fixtures.")
     parser.add_argument("--label", help="Result group name (default: variant + window).")
     parser.add_argument("--no-window-limit", action="store_true", help="Do not stop on prompt > window.")
     args = parser.parse_args()
@@ -106,10 +108,11 @@ def main() -> None:
     load_dotenv(ROOT / ".env")
     cfg = Config.from_env()
     window = None if args.no_window_limit else cfg.context_window
-    label = args.label or f"{args.variant}-{'nolimit' if window is None else window}"
+    limit = "nolimit" if window is None else window
+    label = args.label or f"{args.fixture}-{args.variant}-{limit}"
     RESULTS.mkdir(exist_ok=True)
     for i in range(1, args.runs + 1):
-        run_once(args.variant, label, i, cfg, window)
+        run_once(args.variant, FIXTURES / args.fixture, label, i, cfg, window)
 
 
 if __name__ == "__main__":

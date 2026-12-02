@@ -9,7 +9,6 @@ import sys
 import tomllib
 from pathlib import Path
 
-MODULES = ("parser", "pricing", "stock", "report")
 NEW_VERSION = "1.2.1"
 
 
@@ -42,10 +41,12 @@ def check(workdir: Path, fixture: Path) -> dict[str, bool]:
         re.M | re.S,
     )
     section = m.group(1) if m else ""
+    # Every module with a test file has exactly one bug, so every one must appear in the changelog.
+    modules = [p.stem.removeprefix("test_") for p in (fixture / "tests").glob("test_*.py")]
     return {
         "tests_pass": tests_pass,
         "version_bumped": version == NEW_VERSION,
         "changelog_section": bool(m) and "### Fixed" in section,
-        "changelog_modules": all(f"`{mod}`" in section for mod in MODULES),
+        "changelog_modules": all(f"`{mod}`" in section for mod in modules),
         "old_section_intact": old_section in changelog,
     }
