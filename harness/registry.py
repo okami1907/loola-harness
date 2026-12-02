@@ -20,6 +20,9 @@ from harness.tools.catalog import CATALOG
 
 SKILLS_DIR = Path(__file__).parent / "skills"
 SEARCH_LIMIT = 5
+# Always-on catalog tools: the ones nearly every coding task needs. Hiding them made the model fall back
+# to ad-hoc bash (see README, "Decisions"). The long tail stays behind search_tools / load_skill.
+CORE_TOOLS = ("read_file", "edit_file", "grep")
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,11 @@ META_TOOLS: list[dict[str, Any]] = [
 def normalize_name(name: str) -> str:
     """Models sometimes prefix tool names with their namespace, e.g. `functions.read_file`."""
     return name.removeprefix("functions.").strip()
+
+
+def session_tools() -> list[dict[str, Any]]:
+    """The fixed `tools` array for a whole session: meta-tools plus core catalog tools."""
+    return META_TOOLS + [CATALOG[name].schema() for name in CORE_TOOLS]
 
 
 def skills_index(skills: dict[str, Skill]) -> str:

@@ -24,11 +24,13 @@ class FakeLLM:
     def __init__(self, replies: list[Completion | Exception]) -> None:
         self.replies = replies
         self.requests: list[tuple[list[dict[str, Any]], str]] = []
+        self.tools_seen: list[str] = []
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str = "auto"
     ) -> Completion:
         self.requests.append(([dict(m) for m in messages], tool_choice))
+        self.tools_seen.append(json.dumps(tools))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -200,3 +202,11 @@ def test_llm_does_not_retry_client_errors(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_config_repr_hides_key() -> None:
     assert "k'" not in repr(CFG) and "api_key" not in repr(CFG)
+
+
+def test_tools_array_is_identical_on_every_request(tmp_path: Path) -> None:
+    llm = FakeLLM([reply(call(1, "load_skill", {"name": "release-notes"})), reply(content="ok")])
+    Agent(CFG, llm, tmp_path).run("task")
+    assert len(set(llm.tools_seen)) == 1
+    names = {t["function"]["name"] for t in json.loads(llm.tools_seen[0])}
+    assert names == {"bash", "search_tools", "load_skill", "call_tool", "read_file", "edit_file", "grep"}

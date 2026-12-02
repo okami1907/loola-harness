@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from harness.compaction import SUMMARY_PROMPT, Compactor, estimate_tokens
 from harness.config import Config
 from harness.llm import LLM, LLMError
-from harness.registry import META_TOOLS, Registry, normalize_name, skills_index
+from harness.registry import META_TOOLS, Registry, normalize_name, session_tools, skills_index
 from harness.tools.base import run_process, truncate
 
 log = logging.getLogger(__name__)
@@ -24,12 +24,10 @@ SYSTEM_PROMPT = """\
 You are a coding agent working in a workspace directory.
 
 Tools:
-- A catalog of specialised tools (read/edit files, search, run tests, git, data files, release) is
-  not listed here. Skills bundle instructions with the right catalog tools.
-- `load_skill` returns a skill's procedure and tool schemas; `search_tools` finds other catalog tools.
-- `call_tool(name, arguments)` calls a catalog tool. Prefer catalog tools for reading, searching and
-  editing files and for running tests.
-- `bash` runs a shell command in the workspace, for anything the catalog does not cover.
+- Always available: `read_file`, `edit_file`, `grep` (files in the workspace) and `bash`.
+- A catalog of more tools (tests, git, data files, release, refactoring) is not listed here. Skills
+  bundle a procedure with the right catalog tools: `load_skill` returns both. `search_tools` finds
+  other catalog tools. Call catalog tools with `call_tool(name, arguments)`.
 
 Skills:
 {skills}
@@ -87,6 +85,7 @@ class Agent:
         self.llm = llm
         self.workdir = workdir
         self.registry = registry or Registry(workdir)
+        self.tools = session_tools()  # never changes during a session: keeps the cached prefix valid
         self.compactor = Compactor(cfg.context_window, cfg.compact_threshold, cfg.compact_target)
         self.system_prompt = SYSTEM_PROMPT.format(
             skills=skills_index(self.registry.skills), environment=describe_environment()
@@ -116,7 +115,7 @@ class Agent:
                 last_prompt = None
 
             try:
-                reply = self.llm.chat(messages, META_TOOLS)
+                reply = self.llm.chat(messages, self.tools)
             except LLMError as e:
                 log.error("LLM call failed: %s", e)
                 result.status = "llm_error"
@@ -152,17 +151,17 @@ class Agent:
 
     def _context_tokens(self, messages: list[dict[str, Any]], last_prompt: int | None, last_len: int) -> int:
         if last_prompt is None:
-            return estimate_tokens(META_TOOLS) + estimate_tokens(messages)
+            return estimate_tokens(self.tools) + estimate_tokens(messages)
         return last_prompt + estimate_tokens(messages[last_len:])
 
     def _compact(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
         def summarize(history: list[dict[str, Any]]) -> str:
             # Same prefix (system, tools, history) as the main loop, so the provider's prompt cache hits.
             request = [*history, {"role": "user", "content": SUMMARY_PROMPT}]
-            return self.llm.chat(request, META_TOOLS, tool_choice="none").content
+            return self.llm.chat(request, self.tools, tool_choice="none").content
 
         schemas = self.registry.loaded_schemas()
-        fixed = estimate_tokens(META_TOOLS) + len(schemas) // 4
+        fixed = estimate_tokens(self.tools) + len(schemas) // 4
         return self.compactor.compact(messages, summarize, schemas, fixed_tokens=fixed)
 
     def _run_call(self, call: dict[str, Any]) -> str:
