@@ -18,6 +18,8 @@ import requests
 
 from bench.check import check
 from bench.meter import Meter
+from bench.synthetic import DistractorCounter
+from bench.synthetic import distractors as make_distractors
 from bench.variants import VARIANTS
 from harness.config import Config, load_dotenv
 
@@ -32,6 +34,10 @@ TASK = (
 )
 
 log = logging.getLogger("bench")
+
+
+def extra_tools(counter: DistractorCounter, n: int) -> dict | None:
+    return make_distractors(counter, n) if n else None
 
 
 def code_version() -> dict[str, object]:
@@ -54,15 +60,24 @@ def prepare_workdir(fixture: Path) -> Path:
     return workdir
 
 
-def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, window: int | None) -> dict:
+def run_once(
+    variant: str,
+    fixture: Path,
+    label: str,
+    index: int,
+    cfg: Config,
+    window: int | None,
+    distractors: int = 0,
+) -> dict:
     workdir = prepare_workdir(fixture)
     meter = Meter(window)
+    counter = DistractorCounter()
     out_dir = RESULTS / label
     out_dir.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     with (out_dir / f"run{index}.log").open("w") as transcript, meter.install():
         try:
-            outcome = VARIANTS[variant](TASK, workdir, cfg, transcript)
+            outcome = VARIANTS[variant](TASK, workdir, cfg, transcript, extra_tools(counter, distractors))
         except requests.RequestException as e:
             outcome = {"status": "llm_error", "error": type(e).__name__}
     if meter.overflows and outcome["status"] != "done":
@@ -81,6 +96,9 @@ def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, w
         "window": window,
         **outcome,
         "success": outcome["status"] == "done" and all(verdict.values()),
+        "distractors": distractors,
+        "distractor_calls": len(counter.calls),
+        "distractor_names": sorted(set(counter.calls)),
         "check": verdict,
         "llm_calls": len(billed),
         "http_errors": sum(r["status"] != 200 for r in billed),
@@ -117,15 +135,17 @@ def main() -> None:
     parser.add_argument("--fixture", default="inventory", help="Directory name under bench/fixtures.")
     parser.add_argument("--label", help="Result group name (default: variant + window).")
     parser.add_argument("--no-window-limit", action="store_true", help="Do not stop on prompt > window.")
+    parser.add_argument("--distractors", type=int, default=0, help="Add N synthetic distractor tools.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = Config.from_env(load_dotenv(ROOT / ".env"))
     window = None if args.no_window_limit else cfg.context_window
     limit = "nolimit" if window is None else window
-    label = args.label or f"{args.fixture}-{args.variant}-{limit}"
+    suffix = f"-cat{args.distractors}" if args.distractors else ""
+    label = args.label or f"{args.fixture}-{args.variant}-{limit}{suffix}"
     RESULTS.mkdir(exist_ok=True)
     for i in range(1, args.runs + 1):
-        run_once(args.variant, FIXTURES / args.fixture, label, i, cfg, window)
+        run_once(args.variant, FIXTURES / args.fixture, label, i, cfg, window, args.distractors)
 
 
 if __name__ == "__main__":
