@@ -871,3 +871,79 @@ Baseline крутится в фоне: 3 прогона с окном 16K, за�
 
 39 тестов зелёные, ключа нет ни в одном из 390 файлов и ни в истории. Таблицы README совпадают с выводом скриптов. Оба worktree удалены, ветки `tool-validation`, `skill-after-compaction` и `skill-adaptive` на месте.
 
+## 2026-12-02 16:46:59 UTC · user
+
+Прочитай ~/Downloads/msg-2046.md
+
+- `Bash` Read the new message and check repo state
+- `Bash` Create worktree branch from main, cherry-pick B, inspect code
+- `Bash` Implement the free-space criterion with a test and check thresholds per window
+- `Bash` Fix the B-era test, commit C code
+- `Bash` Show the failing test details
+- `Bash` Show the assertions around the failing line
+- `Edit` /Users/user/projects/loola-harness-c/tests/test_agent.py
+- `Bash` Run tests without a pipe and commit the fix
+- `Read` /Users/user/projects/loola-harness-c/tests/test_agent.py
+- `Edit` /Users/user/projects/loola-harness-c/tests/test_agent.py
+- `Bash` Run tests without a pipe and commit the fix
+- `Bash` Run 27 C runs, max 9 concurrent, long harness groups first
+- `Bash` Wait until the 9 long harness runs of wave 1 are recorded
+**2026-12-02 16:48:32 · assistant**
+
+Статус в 20:48:
+- `main` подтянут (`3c78c55`).
+- Ветка `skill-free-space` создана в worktree `../loola-harness-c`.
+- Код C закоммичен: `e374459` и `0f768db` с исправлением теста. В `e374459` тест падал, а коммит прошёл, потому что пайп через `tail` скрыл код возврата `pytest`. Сейчас 41 тест зелёный.
+
+**Правило C.** Процедура незавершённого скилла переносится в сводку, только если после вставки на дословный хвост остаётся не меньше 1500 токенов. Это примерно две обычные группы ходов чтения и правки. При текущем промпте место под хвост такое:
+- **16K:** около 2.9K токенов, процедура переносится;
+- **10K:** около 1.0K, не переносится, гейт сбрасывается как раньше;
+- **8K:** около 0.4K, тоже сброс.
+
+Это совпадает с выводом добора B.
+
+**Прогоны.** 27 прогонов на чистом SHA ветки, не больше 9 одновременно. Первая волна — 9 прогонов длинных групп «после», по ней решение будет видно раньше всего. Напишу после каждой волны.
+
+- `Bash` Wave 1 status: compare long harness groups C vs main 6-run baseline
+**2026-12-02 16:51:32 · assistant**
+
+Статус после первой волны, 20:51. Все 9 длинных прогонов «после» на `0f768db`, HTTP-ошибок 0. Сравнение с 6 прогонами `main`:
+
+| окно | вызовы, медиана | успех |
+|---|---|---|
+| 16K | 52 → 39 (−24%) | 5/6 → 3/3 |
+| 10K | 52 → 63 (+21%) | 6/6 → 2/3 |
+| 8K | 52 → 47 (−9%) | 5/6 → 2/3 |
+
+Критерий уже не выполнен: на 10K вызовов больше, на 10K и 8K доля успехов ниже. Решение — не сливать, C пойдёт в «Tried», а данные в `history/v8-…/`.
+
+Важное наблюдение для README. На 10K и 8K правило C процедуру не переносит, свободного места меньше 1500 токенов. Значит, там код ведёт себя так же, как `main`. Разница 52 → 63 вызова и 6/6 → 2/3 на 10K — это чистый шум между сериями одного и того же поведения. Три прогона на группу не позволяют отличить эффект такой правки от шума. Единственная группа, где C действительно меняет поведение, — 16K, и там результат хороший.
+
+Остальные 18 прогонов добегают для полноты серии. После них сложу всё в историю и допишу строку в «Tried».
+
+- `Bash` Archive C results to history and render summary and comparison
+**2026-12-02 16:53:45 · assistant**
+
+Все 27 прогонов C на `0f768db`, HTTP-ошибок 0, данные лежат в `history/v8-0f768db-skill-free-space/`. Дописываю C в «Tried» на `main`.
+
+- `Bash` Find the end of subsection B in README
+- `Bash` Add C to Tried, commit on main, final checks, remove worktree
+- `mcp__ccd_turn__wrap_up` 
+**2026-12-02 16:54:06 · assistant**
+
+C не прошёл критерий, в `main` не слит. Сейчас `main` = `3e4106e`, дерево чистое, я ничего не пушил.
+
+**Итог C** (`0f768db`, все 27 прогонов на чистом SHA, HTTP-ошибок 0), длинные группы «после» против 6 прогонов `main`:
+
+| окно | вызовы, медиана | успех |
+|---|---|---|
+| 16K | 52 → 39 | 5/6 → 3/3 |
+| 10K | 52 → 63 | 6/6 → 2/3 |
+| 8K | 52 → 47 | 5/6 → 2/3 |
+
+**Главный вывод.** На 10K и 8K правило C процедуру не переносит: свободного места меньше 1500 токенов. Значит, там код ведёт себя так же, как `main`, и разница 6/6 → 2/3 — шум между двумя сериями одного и того же поведения. Трёх прогонов на группу не хватает, чтобы отличить эффект такой правки от шума. Единственная группа, где C на самом деле меняет поведение, — 16K, и там результат лучше. Абзац об этом добавлен в «Tried», данные и сравнение лежат в `bench/results/history/v8-0f768db-skill-free-space/`.
+
+**Проверки.** Финальная таблица README по-прежнему на `206fcd0` и совпадает с выводом скриптов. 39 тестов зелёные, ключа нет ни в одном из 461 файла и ни в истории.
+
+Worktree удалён. Ветки `tool-validation`, `skill-after-compaction`, `skill-adaptive` и `skill-free-space` на месте.
+
