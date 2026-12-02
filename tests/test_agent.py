@@ -82,6 +82,14 @@ def test_meta_tool_called_through_call_tool_with_namespace(tmp_path: Path) -> No
     assert msgs[3]["content"] == "Exit code: 0\nhi\n"
 
 
+def test_nested_call_tool_is_unwrapped(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("hello")
+    inner = {"name": "read_file", "arguments": {"path": "a.txt"}}
+    nested = call(1, "call_tool", {"name": "functions.call_tool", "arguments": inner})
+    msgs = Agent(CFG, FakeLLM([reply(nested), reply(content="ok")]), tmp_path).run("task").messages
+    assert "hello" in msgs[3]["content"]
+
+
 def test_alternating_calls_are_detected_as_loop(tmp_path: Path) -> None:
     cmds = ["ls", "pwd"] * 5
     llm = FakeLLM([reply(call(i, "bash", {"command": c})) for i, c in enumerate(cmds)])
