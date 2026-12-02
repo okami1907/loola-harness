@@ -77,6 +77,8 @@ def test_edit_file_requires_unique_match(tmp_path: Path) -> None:
         "edit_file", {"path": "f.py", "old": "a = 1", "new": "b"}
     )
     assert "not found" in reg.call_tool("edit_file", {"path": "f.py", "old": "zzz", "new": "b"})
+    hint = reg.call_tool("edit_file", {"path": "f.py", "old": "    a = 1\n", "new": "b"})
+    assert "Closest line 1, copy it exactly (whitespace matters): 'a = 1'" in hint
     broken = reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1\na", "new": "def ("})
     assert broken.startswith("Error: not saved: the result would not parse")
     assert (tmp_path / "f.py").read_text() == "a = 1\na = 1\n"

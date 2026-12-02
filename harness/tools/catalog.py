@@ -81,7 +81,7 @@ def edit_file(wd: Path, a: EditFile) -> str:
     text = _read(p)
     n = text.count(a.old)
     if n == 0:
-        raise ToolError(f"'old' text not found in {a.path}; re-read the file and copy the text exactly")
+        raise ToolError(f"'old' text not found in {a.path}.{_closest_line(text, a.old)}")
     if n > 1:
         lines = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(re.escape(a.old), text)]
         raise ToolError(
@@ -92,6 +92,17 @@ def edit_file(wd: Path, a: EditFile) -> str:
     _check_python(p, new_text)
     p.write_text(new_text)
     return f"edited {a.path}"
+
+
+def _closest_line(text: str, old: str) -> str:
+    """Point at the most similar line, so whitespace or typo mismatches are fixed in one step."""
+    first = next((line for line in old.splitlines() if line.strip()), "")
+    lines = text.splitlines()
+    match = difflib.get_close_matches(first, lines, n=1, cutoff=0.6)
+    if not match:
+        return " Re-read the file and copy the text exactly."
+    number = lines.index(match[0]) + 1
+    return f" Closest line {number}, copy it exactly (whitespace matters): {match[0]!r}"
 
 
 class AppendFile(BaseModel):

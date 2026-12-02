@@ -177,8 +177,18 @@ class Agent:
         # The summary request is the largest of the run; if it may not fit, summarize deterministically.
         fits = context + estimate_tokens(SUMMARY_PROMPT) + SUMMARY_ANSWER_TOKENS < self.cfg.context_window
         schemas = self.registry.loaded_schemas()
-        fixed = estimate_tokens(self.tools) + len(schemas) // 4
-        return self.compactor.compact(messages, summarize if fits else None, schemas, fixed_tokens=fixed)
+        state = self._workspace_state()
+        fixed = estimate_tokens(self.tools) + (len(schemas) + len(state)) // 4
+        return self.compactor.compact(
+            messages, summarize if fits else None, schemas, workspace_state=state, fixed_tokens=fixed
+        )
+
+    def _workspace_state(self) -> str:
+        """Ground truth of what was changed, so a summary cannot forget earlier edits."""
+        if not (self.workdir / ".git").exists():
+            return ""
+        out = run_process(["git", "status", "--short"], self.workdir, self.cfg.command_timeout)
+        return truncate(out.removeprefix("Exit code: 0\n").strip(), 2000)
 
     def _run_call(self, call: dict[str, Any]) -> str:
         fn = call.get("function") or {}

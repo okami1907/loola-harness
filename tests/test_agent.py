@@ -133,6 +133,15 @@ def test_compact_keeps_head_and_recent_pairs_and_fits_target() -> None:
     assert not comp.needed(sum(len(json.dumps(m)) for m in out) // 4)
 
 
+def test_compaction_note_carries_git_status(tmp_path: Path) -> None:
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "fixed.py").write_text("x = 1\n")
+    note = Agent(CFG, FakeLLM([reply(content="S")]), tmp_path)._compact(_history(20, 600), context=0)
+    assert note is not None and "?? fixed.py" in note[2]["content"]
+
+
 def test_compact_falls_back_to_deterministic_summary() -> None:
     def broken(_: list[dict[str, Any]]) -> str:
         raise LLMError("down")

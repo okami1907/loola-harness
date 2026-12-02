@@ -83,7 +83,7 @@ def run_once(variant: str, fixture: Path, label: str, index: int, cfg: Config, w
         "success": outcome["status"] == "done" and all(verdict.values()),
         "check": verdict,
         "llm_calls": len(billed),
-        "http_errors": sum(r["status"] != 200 for r in meter.records) - meter.overflows,
+        "http_errors": sum(r["status"] != 200 for r in billed),
         "prompt_tokens": prompt,
         "completion_tokens": sum(r["completion_tokens"] for r in billed),
         "cached_tokens": sum(r["cached_tokens"] for r in billed),

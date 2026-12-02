@@ -96,6 +96,7 @@ class Compactor:
         messages: list[Message],
         summarize: Callable[[list[Message]], str] | None,
         loaded_schemas: str = "",
+        workspace_state: str = "",
         fixed_tokens: int = 0,
     ) -> list[Message] | None:
         parts = self.split(messages, fixed_tokens)
@@ -111,6 +112,10 @@ class Compactor:
                 log.warning("LLM summary failed (%s); using deterministic summary", e)
         summary = summary[:limit] if summary else deterministic_summary(middle, limit)
         note = f"{SUMMARY_HEADER}\n{summary}"
+        if workspace_state:
+            note += (
+                f"\n\nFiles changed since the task started (git status, from the harness):\n{workspace_state}"
+            )
         if loaded_schemas:
             note += f"\n\nCatalog tools loaded earlier (still callable via call_tool):\n{loaded_schemas}"
         log.info("compacted %d messages into a summary; kept %d recent", len(middle), len(tail))
