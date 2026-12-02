@@ -75,13 +75,16 @@ class Compactor:
     def needed(self, context_tokens: int) -> bool:
         return context_tokens > self.threshold * self.window
 
+    def tail_budget(self, head: list[Message], fixed_tokens: int) -> float:
+        """Tokens left for the verbatim tail after head, fixed inserts and the summary itself."""
+        return self.target * self.window - fixed_tokens - estimate_tokens(head) - SUMMARY_SHARE * self.window
+
     def split(
         self, messages: list[Message], fixed_tokens: int = 0
     ) -> tuple[list[Message], list[Message], list[Message]] | None:
         """Head, middle (to summarize) and tail (kept). None if there is nothing to compact."""
         head, groups = messages[:HEAD], group_turns(messages[HEAD:])
-        budget = self.target * self.window - fixed_tokens - estimate_tokens(head)
-        budget -= SUMMARY_SHARE * self.window
+        budget = self.tail_budget(head, fixed_tokens)
         tail: list[list[Message]] = []
         used = 0
         for group in reversed(groups):

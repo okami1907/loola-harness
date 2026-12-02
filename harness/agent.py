@@ -41,9 +41,10 @@ message without tool calls."""
 META_NAMES = {t["function"]["name"] for t in META_TOOLS}
 LOOP_WINDOW, LOOP_WARN, LOOP_STOP = 10, 3, 5  # identical calls+results within the last N turns
 SUMMARY_ANSWER_TOKENS = 1000
-# Carry an unfinished skill's procedure only if it costs <= 5% of the window: half of the 10% summary budget,
-# so the verbatim tail is not squeezed (the full 830-token set in v6 cost extra re-reads).
-SKILL_SHARE = 0.05
+# Carry an unfinished skill's procedure only if the verbatim tail keeps >= 1500 tokens after it: about two
+# typical read/edit turn groups, so the model does not have to re-read files it just worked on.
+MIN_TAIL_TOKENS = 1500
+WORKSPACE_STATE_CHARS = 2500
 
 
 class BashArgs(BaseModel):
@@ -115,7 +116,7 @@ class Agent:
             result.turns = turn
             context = self._context_tokens(messages, last_prompt, last_len)
             if self.compactor.needed(context):
-                carried = self.registry.unfinished_procedures(int(SKILL_SHARE * self.cfg.context_window))
+                carried = self._skills_to_carry(messages)
                 compacted = self._compact(messages, context, carried)
                 if compacted is None or self.compactor.needed(self._context_tokens(compacted, None, 0)):
                     result.status = "context_exhausted"
@@ -205,7 +206,19 @@ class Agent:
         status = run_process(["git", "status", "--short"], self.workdir, self.cfg.command_timeout)
         diff = run_process(["git", "diff", "-U0", "--no-color"], self.workdir, self.cfg.command_timeout)
         text = status.removeprefix("Exit code: 0\n") + diff.removeprefix("Exit code: 0\n")
-        return truncate(text.strip("\n"), 2500)
+        return truncate(text.strip("\n"), WORKSPACE_STATE_CHARS)
+
+    def _skills_to_carry(self, messages: list[dict[str, Any]]) -> list[str]:
+        """Unfinished skill procedures, carried only if enough room remains for the verbatim tail."""
+        names = self.registry.unfinished_procedures(budget_tokens=self.cfg.context_window)
+        if not names:
+            return []
+        skill_tokens = sum(len(self.registry.skills[n].body) for n in names) // 4
+        fixed = (
+            estimate_tokens(self.tools) + (len(self.registry.loaded_schemas()) + WORKSPACE_STATE_CHARS) // 4
+        )
+        free = self.compactor.tail_budget(messages[:2], fixed)
+        return names if free - skill_tokens >= MIN_TAIL_TOKENS else []
 
     def _run_call(self, call: dict[str, Any]) -> str:
         fn = call.get("function") or {}

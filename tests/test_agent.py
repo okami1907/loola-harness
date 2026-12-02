@@ -299,3 +299,16 @@ def test_only_unfinished_skill_procedures_are_carried_over(tmp_path: Path) -> No
     args = {"version": "1.0.1", "section": "Fixed", "date": "2026-12-02", "entries": ["`a`: b"]}
     assert reg.call_tool("changelog_add", args).startswith("added")  # the final tool succeeded
     assert reg.unfinished_procedures(budget_tokens=400) == []  # completed: nothing to carry
+
+
+def test_skill_is_carried_only_when_the_tail_keeps_enough_room(tmp_path: Path) -> None:
+    from harness.registry import Registry
+
+    def carried(window: int) -> list[str]:
+        reg = Registry(tmp_path)
+        reg.load_skill("release-notes")  # unfinished: its final tool has not run
+        agent = Agent(dataclasses.replace(CFG, context_window=window), FakeLLM([]), tmp_path, reg)
+        return agent._skills_to_carry(_history(3, 100))
+
+    assert carried(16384) == ["release-notes"]  # a big window leaves room for the tail
+    assert carried(8000) == []  # a small one does not: the gate resets instead
