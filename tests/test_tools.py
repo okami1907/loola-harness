@@ -1,0 +1,82 @@
+import time
+from pathlib import Path
+
+import pytest
+
+from harness.registry import Registry, parse_skill
+from harness.tools.base import ToolError, run_process, safe_path, truncate
+from harness.tools.catalog import CATALOG
+
+
+def test_safe_path_rejects_escape_and_outside_symlink(tmp_path: Path) -> None:
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "secret").write_text("x")
+    (tmp_path / "ws" / "link").symlink_to(tmp_path / "secret")
+    ws = tmp_path / "ws"
+    assert safe_path(ws, "a/b.txt") == ws.resolve() / "a" / "b.txt"
+    for bad in ("../secret", "/etc/passwd", "link"):
+        with pytest.raises(ToolError):
+            safe_path(ws, bad)
+
+
+def test_truncate_keeps_head_and_tail() -> None:
+    text = "A" * 100 + "B" * 100
+    out = truncate(text, 30)
+    assert out.startswith("A" * 20) and out.endswith("B" * 10)
+    assert "[... 170 characters truncated ...]" in out
+    assert truncate("short", 30) == "short"
+
+
+def test_run_process_timeout_kills_process_group(tmp_path: Path) -> None:
+    start = time.monotonic()
+    out = run_process(["bash", "-c", "sleep 30 & sleep 30"], tmp_path, timeout=0.5)
+    assert out.startswith("Error: command timed out")
+    assert time.monotonic() - start < 5
+
+
+def test_registry_search_and_skill_mark_tools_loaded(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    found = reg.search_tools("edit a file")
+    assert '"name": "edit_file"' in found
+    assert "edit_file" in reg.loaded
+    skill = reg.load_skill("release-notes")
+    assert "changelog_add" in skill and "changelog_add" in reg.loaded
+    assert reg.load_skill("release").startswith("Error: unknown skill")
+
+
+def test_call_tool_returns_errors_to_model(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    assert "Closest matches: ['read_file'" in reg.call_tool("read_fil", {})
+    assert reg.call_tool("read_file", {}).startswith("Error: invalid arguments for read_file: path")
+    assert reg.call_tool("read_file", {"path": "missing.txt"}) == "Error: file not found: missing.txt"
+    assert "outside the workspace" in reg.call_tool("read_file", {"path": "../x"})
+
+
+def test_edit_file_requires_unique_match(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    (tmp_path / "f.py").write_text("a = 1\na = 1\n")
+    assert "occurs 2 times" in reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1", "new": "b"})
+    assert reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1\na", "new": "b"}) == "edited f.py"
+
+
+def test_release_tools(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "1.2.0"\n')
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.0] - 2026-11-20\n\n- old\n")
+    assert reg.call_tool("bump_version", {"part": "patch"}) == "version 1.2.0 -> 1.2.1"
+    args = {"version": "1.2.1", "section": "Fixed", "entries": ["`a`: b"], "date": "2026-12-02"}
+    reg.call_tool("changelog_add", args)
+    text = (tmp_path / "CHANGELOG.md").read_text()
+    assert text.index("## [1.2.1]") < text.index("## [1.2.0]")
+
+
+def test_all_schemas_are_objects_and_skills_reference_real_tools() -> None:
+    for tool in CATALOG.values():
+        assert tool.schema()["function"]["parameters"]["type"] == "object"
+    for skill in Registry(Path(".")).skills.values():
+        assert set(skill.tools) <= set(CATALOG), skill.name
+
+
+def test_parse_skill_front_matter() -> None:
+    skill = parse_skill("---\nname: s\ndescription: d\ntools: [a, b]\n---\nBody\n")
+    assert (skill.name, skill.tools, skill.body) == ("s", ["a", "b"], "Body")
