@@ -1,0 +1,645 @@
+
+============================================================
+🔄 Turn 1
+============================================================
+
+🤖 I will start by running the test suite with pytest to identify the failing tests and their error messages. This will help me understand the bugs that need fixing.
+
+🔧 Tool: run_pytest({"args": ["-q"]})
+   → Exit code: 1
+....F.........F...............F.F...........F....F.......F......FF...... [ 85%]
+....F.......                                                             [100%]
+=================================== FAILURES ===================================
+___________________ test_coupon_is_valid_on_its_expiry_date ____________________
+
+    def test_coupon_is_valid_on_its_expiry_date():
+        c = coupon()
+>       assert not is_expired(c, END)
+E       AssertionError: assert not True
+E        +  wh...
+
+============================================================
+🔄 Turn 2
+============================================================
+
+🤖 The failing tests indicate the following issues:
+1. Coupon expiry check is incorrect (test_coupon_is_valid_on_its_expiry_date).
+2. SKU normalization does not strip whitespace (test_parse_line_with_surrounding_whitespace).
+3. Quantize cents rounding is not rounding half up (test_quantize_cents_rounds_half_up).
+4. Percentage discount rounding is not rounding half up (test_percentage_discount_rounds_half_up_to_cents).
+5. Total revenue calculation is incorrect (test_total_revenue_sums_all_lines, test_build_and_format_report).
+6. Free shipping threshold logic is incorrect (test_free_shipping_threshold_uses_net_subtotal).
+7. Stock reservation does not raise error when exceeding available stock (test_reserve_more_than_available_is_rejected, test_reserve_after_partial_reservation_is_bounded).
+8. Tax region lookup is case sensitive but should be case insensitive (test_region_rate_is_case_insensitive).
+
+I will address these issues one by one by inspecting the relevant code and fixing the bugs. I will start with the coupon expiry check.
+
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 40, "max_lines": 20})
+   → inventory/coupons.py (198 lines)
+   40  _CODE_RE = re.compile(r"^[A-Z0-9-]{3,20}$")
+   41  
+   42  
+   43  class CouponError(ValueError):
+   44      """Raised for invalid coupons or coupons that cannot be redeemed."""
+   45  
+   46  
+   47  @dataclass(frozen=True)
+   48  class Coupon:
+   49      """A discount coupon. Build instances with :func:`make_coupon`."""
+   50  
+   51      code: str
+   52      kind: str
+   53      value: Decimal
+   54      starts_on: date
+   55      expires_on: date
+   56...
+
+============================================================
+🔄 Turn 3
+============================================================
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 70, "max_lines": 20})
+   → inventory/coupons.py (198 lines)
+   70  def _round_cents(amount: Decimal) -> Decimal:
+   71      return amount.quantize(CENTS, rounding=ROUND_HALF_UP)
+   72  
+   73  
+   74  def _amount(value: Decimal | int | str, name: str) -> Decimal:
+   75      try:
+   76          result = to_decimal(value)
+   77      except PricingError as exc:
+   78          raise CouponError(f"invalid {name}: {exc}") from None
+   79      if result < 0:
+   80          raise CouponError(f"{name} must not be negative, got {va...
+
+============================================================
+🔄 Turn 4
+============================================================
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 130, "max_lines": 20})
+   → inventory/coupons.py (198 lines)
+  130  
+  131  
+  132  def days_remaining(coupon: Coupon, on_date: date) -> int:
+  133      """Number of days, counting ``on_date``, on which the coupon is redeemable."""
+  134      if is_expired(coupon, on_date):
+  135          return 0
+  136      start = max(on_date, coupon.starts_on)
+  137      return (coupon.expires_on - start).days + 1
+  138  
+  139  
+  140  def check_redeemable(coupon: Coupon, subtotal: Decimal, on_date: date) -> None:
+  141      """Raise :...
+
+============================================================
+🔄 Turn 5
+============================================================
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 150, "max_lines": 20})
+   → inventory/coupons.py (198 lines)
+  150  
+  151  
+  152  def coupon_discount(coupon: Coupon, amount: Decimal) -> Decimal:
+  153      """Discount ``coupon`` grants on ``amount``, never more than ``amount``."""
+  154      if coupon.kind == PERCENT:
+  155          off = _round_cents(amount * coupon.value / HUNDRED)
+  156      else:
+  157          off = coupon.value
+  158      return min(off, amount)
+  159  
+  160  
+  161  def apply_coupons(
+  162      subtotal: Decimal | int | str, coupons: Sequence...
+
+============================================================
+🔄 Turn 6
+============================================================
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 180, "max_lines": 20})
+   → inventory/coupons.py (198 lines)
+  180      ordered = sorted(coupons, key=lambda coupon: coupon.kind != PERCENT)
+  181      remaining = base
+  182      for coupon in ordered:
+  183          remaining -= coupon_discount(coupon, remaining)
+  184      return Redemption(
+  185          subtotal=base,
+  186          discount=base - remaining,
+  187          total=remaining,
+  188          applied=tuple(coupon.code for coupon in ordered),
+  189      )
+  190  
+  191  
+  192  def find_coupon(catalog: Ma...
+
+============================================================
+🔄 Turn 7
+============================================================
+🔧 Tool: read_file({"path": "inventory/coupons.py", "start_line": 120, "max_lines": 10})
+   → inventory/coupons.py (198 lines)
+  120  
+  121  
+  122  def is_expired(coupon: Coupon, on_date: date) -> bool:
+  123      """True when ``coupon`` can no longer be redeemed on ``on_date``."""
+  124      return on_date >= coupon.expires_on
+  125  
+  126  
+  127  def is_active(coupon: Coupon, on_date: date) -> bool:
+  128      """True when ``coupon`` has started and has not expired on ``on_date``."""
+  129      return coupon.starts_on <= on_date and not is_expired(coupon, on_date)
+
+============================================================
+🔄 Turn 8
+============================================================
+
+🤖 The bug in the coupon expiry check is in the function is_expired. It returns True if on_date is greater than or equal to expires_on, but the coupon should still be valid on its expiry date. The comparison should be strictly greater than (on_date > coupon.expires_on).
+
+I will fix this by changing the comparison operator in is_expired from >= to >.
+
+🔧 Tool: edit_file({"path": "inventory/coupons.py", "old": "def is_expired(coupon: Coupon, on_date: date) -> bool:\n    \"\"\"True when ``coupon`` can no longer be redeemed on ``on_date``.\"\"\"\n    return on_date >= coupon.expires_on", "new": "def is_expired(coupon: Coupon, on_date: date) -> bool:\n    \"\"\"True when ``coupon`` can no longer be redeemed on ``on_date``.\"\"\"\n    return on_date > coupon.expires_on"})
+   → edited inventory/coupons.py
+
+============================================================
+🔄 Turn 9
+============================================================
+
+🤖 Next, I will fix the SKU normalization to strip whitespace before uppercasing and validating. I will locate the normalize_sku function and check its implementation.
+
+🔧 Tool: read_file({"path": "inventory/parser.py", "start_line": 70, "max_lines": 20})
+   → inventory/parser.py (170 lines)
+   70  
+   71  
+   72  def split_fields(line: str, sep: str = FIELD_SEPARATOR) -> list[str]:
+   73      """Split ``line`` on ``sep`` and trim surrounding whitespace from each field."""
+   74      return [part.lstrip() for part in line.split(sep)]
+   75  
+   76  
+   77  def normalize_sku(raw: str) -> str:
+   78      """Upper-case a SKU and validate its format."""
+   79      sku = raw.upper()
+   80      if not SKU_PATTERN.match(sku):
+   81          raise ParseError(...
+
+============================================================
+🔄 Turn 10
+============================================================
+
+🤖 The normalize_sku function does not strip whitespace before uppercasing. I will fix it by adding a strip() call to raw before uppercasing.
+
+🔧 Tool: edit_file({"path": "inventory/parser.py", "old": "def normalize_sku(raw: str) -> str:\n    \"\"\"Upper-case a SKU and validate its format.\"\"\"\n    sku = raw.upper()\n    if not SKU_PATTERN.match(sku):\n        raise ParseError(f\"invalid SKU {raw!r}\")\n    return sku", "new": "def normalize_sku(raw: str) -> str:\n    \"\"\"Upper-case a SKU and validate its format.\"\"\"\n    sku = raw.strip().upper()\n    if not SKU_PATTERN.match(sku):\n        raise ParseError(f\"invalid SKU {raw!r}\")\n    return sku"})
+   → edited inventory/parser.py
+
+============================================================
+🔄 Turn 11
+============================================================
+
+🤖 Next, I will fix the quantize_cents function to round half up correctly. I will locate the quantize_cents function and check its implementation.
+
+🔧 Tool: grep({"pattern": "def quantize_cents"})
+   → inventory/pricing.py:54: def quantize_cents(amount: Decimal) -> Decimal:
+
+============================================================
+🔄 Turn 12
+============================================================
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 50, "max_lines": 10})
+   → inventory/pricing.py (149 lines)
+   50          raise PricingError(f"amount must be finite, got {value!r}")
+   51      return result
+   52  
+   53  
+   54  def quantize_cents(amount: Decimal) -> Decimal:
+   55      """Round an amount to whole cents."""
+   56      return amount.quantize(CENTS)
+   57  
+   58  
+   59  def validate_percent(percent: Decimal | int | str) -> Decimal:
+
+============================================================
+🔄 Turn 13
+============================================================
+
+🤖 The quantize_cents function currently calls amount.quantize(CENTS) without specifying the rounding mode, so it uses the default rounding mode which is ROUND_HALF_EVEN. The test expects ROUND_HALF_UP.
+
+I will fix this by adding rounding=ROUND_HALF_UP to the quantize call.
+
+🔧 Tool: edit_file({"path": "inventory/pricing.py", "old": "def quantize_cents(amount: Decimal) -> Decimal:\n    \"\"\"Round an amount to whole cents.\"\"\"\n    return amount.quantize(CENTS)", "new": "def quantize_cents(amount: Decimal) -> Decimal:\n    \"\"\"Round an amount to whole cents.\"\"\"\n    return amount.quantize(CENTS, rounding=ROUND_HALF_UP)"})
+   → edited inventory/pricing.py
+
+============================================================
+🔄 Turn 14
+============================================================
+
+🤖 Next, I will fix the apply_percentage_discount function to use quantize_cents for rounding so that it rounds half up correctly. I will locate the apply_percentage_discount function and check its implementation.
+
+🔧 Tool: grep({"pattern": "def apply_percentage_discount"})
+   → inventory/pricing.py:67: def apply_percentage_discount(
+
+============================================================
+🔄 Turn 15
+============================================================
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 65, "max_lines": 10})
+   → inventory/pricing.py (149 lines)
+   65  
+   66  
+   67  def apply_percentage_discount(
+   68      amount: Decimal | int | str, percent: Decimal | int | str
+   69  ) -> Decimal:
+   70      """Reduce ``amount`` by ``percent`` percent and round to cents."""
+   71      value = to_decimal(amount)
+   72      rate = validate_percent(percent) / HUNDRED
+   73      return quantize_cents(value * (1 - rate))
+   74  
+
+============================================================
+🔄 Turn 16
+============================================================
+
+🤖 The apply_percentage_discount function already uses quantize_cents to round the discounted amount, so it should round half up correctly now that quantize_cents is fixed.
+
+Next, I will investigate the total_revenue calculation bug. I will locate the total_revenue function and check its implementation.
+
+🔧 Tool: grep({"pattern": "def total_revenue"})
+   → inventory/report.py:49: def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
+
+============================================================
+🔄 Turn 17
+============================================================
+🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 40, "max_lines": 20})
+   → inventory/report.py (131 lines)
+   40      total_revenue: Decimal
+   41      by_sku: dict[str, SkuSummary] = field(default_factory=dict)
+   42  
+   43  
+   44  def line_revenue(line: OrderLine) -> Decimal:
+   45      """Revenue contributed by a single order line."""
+   46      return line.unit_price * line.quantity
+   47  
+   48  
+   49  def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
+   50      """Sum of revenue across all order lines."""
+   51      total = ZERO
+   52      for line in...
+
+============================================================
+🔄 Turn 18
+============================================================
+
+🤖 The total_revenue function has a bug: it assigns total = line_revenue(line) inside the loop instead of accumulating it. It should add line_revenue(line) to total.
+
+I will fix this by changing total = line_revenue(line) to total += line_revenue(line).
+
+🔧 Tool: edit_file({"path": "inventory/report.py", "old": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total = line_revenue(line)\n    return total", "new": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total += line_revenue(line)\n    return total"})
+   → edited inventory/report.py
+
+============================================================
+🔄 Turn 19
+============================================================
+
+🤖 Next, I will check the build_report function in the same file to see if it also has a similar bug affecting total_revenue in the report.
+
+🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 60, "max_lines": 20})
+   → inventory/report.py (131 lines)
+   60  
+   61  
+   62  def revenue_by_sku(lines: Iterable[OrderLine]) -> dict[str, Decimal]:
+   63      """Revenue per SKU, in order of first appearance."""
+   64      result: dict[str, Decimal] = {}
+   65      for line in lines:
+   66          result[line.sku] = result.get(line.sku, ZERO) + line_revenue(line)
+   67      return result
+   68  
+   69  
+   70  def summarize_by_sku(lines: Iterable[OrderLine]) -> dict[str, SkuSummary]:
+   71      """Units and revenue p...
+
+============================================================
+🔄 Turn 20
+============================================================
+🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 90, "max_lines": 20})
+   → inventory/report.py (131 lines)
+   90      if n <= 0:
+   91          return []
+   92      ranked = sorted(revenue_by_sku(lines).items(), key=lambda item: (-item[1], item[0]))
+   93      return ranked[:n]
+   94  
+   95  
+   96  def build_report(lines: Sequence[OrderLine]) -> Report:
+   97      """Build a full :class:`Report` for ``lines``."""
+   98      return Report(
+   99          line_count=len(lines),
+  100          total_units=total_units(lines),
+  101          total_revenue=total_revenue(li...
+
+============================================================
+🔄 Turn 21
+============================================================
+
+🤖 The build_report function calls total_revenue(lines), so fixing total_revenue should fix the report total_revenue as well.
+
+Next, I will investigate the free shipping threshold bug. I will locate the quote function in the shipping module and check its implementation.
+
+🔧 Tool: grep({"pattern": "def quote"})
+   → inventory/shipping.py:161: def quote(
+
+============================================================
+🔄 Turn 22
+============================================================
+🔧 Tool: read_file({"path": "inventory/shipping.py", "start_line": 160, "max_lines": 20})
+   → inventory/shipping.py (220 lines)
+  160  
+  161  def quote(
+  162      parcel: Parcel,
+  163      zone_code: str,
+  164      subtotal: Decimal | int | str,
+  165      order_discount: Decimal | int | str = 0,
+  166  ) -> Quote:
+  167      """Price shipping for ``parcel`` to ``zone_code``.
+  168  
+  169      ``subtotal`` is the order value before ``order_discount``; free shipping
+  170      is decided on the net value after the discount.
+  171      """
+  172      zone = get_zone(zone_code)
+  173  ...
+
+============================================================
+🔄 Turn 23
+============================================================
+🔧 Tool: read_file({"path": "inventory/shipping.py", "start_line": 180, "max_lines": 20})
+   → inventory/shipping.py (220 lines)
+  180      return Quote(
+  181          zone=zone.code,
+  182          billable_weight=weight,
+  183          base_rate=rate,
+  184          net_subtotal=_round_cents(net),
+  185          cost=_round_cents(cost),
+  186          free=free,
+  187      )
+  188  
+  189  
+  190  def total_cost(quotes: Iterable[Quote]) -> Decimal:
+  191      """Combined cost of several quotes (e.g. a split shipment)."""
+  192      return _round_cents(sum((q.cost for q in quotes), ZERO...
+
+============================================================
+🔄 Turn 24
+============================================================
+🔧 Tool: read_file({"path": "inventory/shipping.py", "start_line": 170, "max_lines": 10})
+   → inventory/shipping.py (220 lines)
+  170      is decided on the net value after the discount.
+  171      """
+  172      zone = get_zone(zone_code)
+  173      gross = _amount(subtotal, "subtotal")
+  174      discount = _amount(order_discount, "order discount")
+  175      net = max(ZERO, gross - discount)
+  176      weight = billable_weight(parcel)
+  177      rate = base_rate(weight)
+  178      free = qualifies_for_free_shipping(gross, zone)
+  179      cost = ZERO if free else rate * zone.multiplie...
+
+============================================================
+🔄 Turn 25
+============================================================
+
+🤖 The quote function calculates free shipping eligibility based on the gross subtotal before discount, but the test expects it to be based on the net subtotal after discount.
+
+I will fix this by changing the free shipping eligibility check to use net instead of gross.
+
+🔧 Tool: edit_file({"path": "inventory/shipping.py", "old": "    free = qualifies_for_free_shipping(gross, zone)", "new": "    free = qualifies_for_free_shipping(net, zone)"})
+   → edited inventory/shipping.py
+
+============================================================
+🔄 Turn 26
+============================================================
+
+🤖 Next, I will fix the stock reservation bug where reserving more than available stock does not raise an error. I will locate the reserve method in the stock module and check its implementation.
+
+🔧 Tool: grep({"pattern": "def reserve"})
+   → inventory/stock.py:99:     def reserved(self, sku: str) -> int:
+inventory/stock.py:116:     def reserve(self, sku: str, quantity: int) -> None:
+inventory/stock.py:125:     def reserve_many(self, items: Mapping[str, int]) -> None:
+
+============================================================
+🔄 Turn 27
+============================================================
+🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 110, "max_lines": 20})
+   → inventory/stock.py (182 lines)
+  110  
+  111      def can_reserve(self, sku: str, quantity: int) -> bool:
+  112          """Whether ``quantity`` units of ``sku`` could be reserved right now."""
+  113          _validate_quantity(quantity)
+  114          return sku in self._levels and quantity <= self._levels[sku].available
+  115  
+  116      def reserve(self, sku: str, quantity: int) -> None:
+  117          """Reserve ``quantity`` units for an order."""
+  118          _validate_quantity(quantity)...
+
+============================================================
+🔄 Turn 28
+============================================================
+
+🤖 The reserve method checks if shortfall > 1 to raise InsufficientStockError, but it should raise the error if shortfall > 0 (any shortfall).
+
+I will fix this by changing the condition from shortfall > 1 to shortfall > 0.
+
+🔧 Tool: edit_file({"path": "inventory/stock.py", "old": "          if shortfall > 1:\n              raise InsufficientStockError(sku, quantity, level.available)", "new": "          if shortfall > 0:\n              raise InsufficientStockError(sku, quantity, level.available)"})
+   → Error: 'old' text not found in inventory/stock.py. Closest line 121, copy it exactly (whitespace matters): '        if shortfall > 1:'
+
+============================================================
+🔄 Turn 29
+============================================================
+🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 115, "max_lines": 10})
+   → inventory/stock.py (182 lines)
+  115  
+  116      def reserve(self, sku: str, quantity: int) -> None:
+  117          """Reserve ``quantity`` units for an order."""
+  118          _validate_quantity(quantity)
+  119          level = self._level(sku)
+  120          shortfall = quantity - level.available
+  121          if shortfall > 1:
+  122              raise InsufficientStockError(sku, quantity, level.available)
+  123          level.reserved += quantity
+  124  
+
+============================================================
+🔄 Turn 30
+============================================================
+
+🤖 The line to replace is exactly "        if shortfall > 1:" with 8 spaces indentation.
+
+I will retry the edit with the exact old text.
+
+🔧 Tool: edit_file({"path": "inventory/stock.py", "old": "        if shortfall > 1:\n            raise InsufficientStockError(sku, quantity, level.available)", "new": "        if shortfall > 0:\n            raise InsufficientStockError(sku, quantity, level.available)"})
+   → edited inventory/stock.py
+
+============================================================
+🔄 Turn 31
+============================================================
+
+🤖 Finally, I will fix the tax region lookup to be case insensitive. I will locate the region_rate function in the tax module and check its implementation.
+
+🔧 Tool: grep({"pattern": "def region_rate"})
+   → inventory/tax.py:92: def region_rate(region: str) -> Decimal:
+
+============================================================
+🔄 Turn 32
+============================================================
+🔧 Tool: read_file({"path": "inventory/tax.py", "start_line": 90, "max_lines": 20})
+   → inventory/tax.py (178 lines)
+   90  
+   91  
+   92  def region_rate(region: str) -> Decimal:
+   93      """Standard tax rate (percent) for ``region``."""
+   94      key = region.strip()
+   95      try:
+   96          return REGION_RATES[key]
+   97      except KeyError:
+   98          raise TaxError(f"unknown tax region {region!r}") from None
+   99  
+  100  
+  101  def is_exempt(category: str) -> bool:
+  102      """True when ``category`` is exempt from tax everywhere."""
+  103      return normal...
+
+============================================================
+🔄 Turn 33
+============================================================
+
+🤖 The region_rate function uses region.strip() as the key but does not normalize case. I will fix this by converting the key to uppercase (or lowercase) to match the keys in REGION_RATES.
+
+I will change key = region.strip() to key = region.strip().upper().
+
+🔧 Tool: edit_file({"path": "inventory/tax.py", "old": "    key = region.strip()", "new": "    key = region.strip().upper()"})
+   → Error: 'old' text occurs 2 times in inventory/tax.py (lines [75, 94]); include surrounding lines to make it unique
+
+============================================================
+🔄 Turn 34
+============================================================
+🔧 Tool: edit_file({"path": "inventory/tax.py", "old": "def region_rate(region: str) -> Decimal:\n    \"\"\"Standard tax rate (percent) for ``region``.\"\"\"\n    key = region.strip()\n    try:\n        return REGION_RATES[key]\n    except KeyError:\n        raise TaxError(f\"unknown tax region {region!r}\") from None", "new": "def region_rate(region: str) -> Decimal:\n    \"\"\"Standard tax rate (percent) for ``region``.\"\"\"\n    key = region.strip().upper()\n    try:\n        return REGION_RATES[key]\n    except KeyError:\n        raise TaxError(f\"unknown tax region {region!r}\") from None"})
+   → edited inventory/tax.py
+
+============================================================
+🔄 Turn 35
+============================================================
+
+🤖 I have fixed all identified bugs:
+- Coupon expiry check now excludes expiry date.
+- SKU normalization strips whitespace.
+- Quantize cents rounds half up.
+- Total revenue accumulates correctly.
+- Free shipping threshold uses net subtotal.
+- Stock reservation raises error on any shortfall.
+- Tax region lookup is case insensitive.
+
+I will now run the test suite again to verify all tests pass.
+
+🔧 Tool: run_pytest({"args": ["-q"]})
+   → Exit code: 1
+..............F......................................................... [ 85%]
+............                                                             [100%]
+=================================== FAILURES ===================================
+_________________ test_parse_line_with_surrounding_whitespace __________________
+
+    def test_parse_line_with_surrounding_whitespace():
+>       line = parse_order_line(" SKU-1 , 3 , 9.99 ")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+...
+
+============================================================
+🔄 Turn 36
+============================================================
+
+🤖 The test failure now is due to parse_quantity not stripping whitespace before checking if the raw string is a digit.
+
+I will fix parse_quantity to strip whitespace from raw before validation.
+
+🔧 Tool: edit_file({"path": "inventory/parser.py", "old": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)", "new": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    raw = raw.strip()\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)"})
+   → edited inventory/parser.py
+
+============================================================
+🔄 Turn 37
+============================================================
+
+🤖 I will run the test suite again to verify that all tests pass now.
+
+🔧 Tool: run_pytest({"args": ["-q"]})
+   → Exit code: 0
+........................................................................ [ 85%]
+............                                                             [100%]
+
+
+============================================================
+🔄 Turn 38
+============================================================
+
+🤖 All tests pass now.
+
+I will proceed with the release process:
+1. Read the current version.
+2. Bump the patch version.
+3. Add a changelog entry for the fixes with the release date 2026-12-02.
+
+🔧 Tool: toml_get({"key_path": "project.version"})
+   → "1.2.0"
+
+🔧 Tool: git_status({})
+   → Exit code: 0
+ M inventory/coupons.py
+ M inventory/parser.py
+ M inventory/pricing.py
+ M inventory/report.py
+ M inventory/shipping.py
+ M inventory/stock.py
+ M inventory/tax.py
+
+
+============================================================
+🔄 Turn 39
+============================================================
+🔧 Tool: git_diff({})
+   → Exit code: 0
+diff --git a/inventory/coupons.py b/inventory/coupons.py
+index 8966280..5c7f95d 100644
+--- a/inventory/coupons.py
++++ b/inventory/coupons.py
+@@ -121,7 +121,7 @@ def make_coupon(
+ 
+ def is_expired(coupon: Coupon, on_date: date) -> bool:
+     """True when ``coupon`` can no longer be redeemed on ``on_date``."""
+-    return on_date >= coupon.expires_on
++    return on_date > coupon.expires_on
+ 
+ 
+ def is_active(coupon: Coupon, on_date: date) -> bool:
+diff --git a/inventory/parser.py b/in...
+
+============================================================
+🔄 Turn 40
+============================================================
+🔧 Tool: git_commit({"message": "fix(coupons): exclude expiry date from coupon expiry check\n\nfix(parser): strip whitespace in SKU normalization and quantity parsing\n\nfix(pricing): round cents half up in quantize_cents\n\nfix(report): accumulate total revenue correctly\n\nfix(shipping): use net subtotal for free shipping threshold\n\nfix(stock): raise error on any shortfall when reserving stock\n\nfix(tax): make tax region lookup case insensitive"})
+   → Exit code: 0
+
+
+============================================================
+🔄 Turn 41
+============================================================
+🔧 Tool: bump_version({"part": "patch"})
+   → version 1.2.0 -> 1.2.1
+
+============================================================
+🔄 Turn 42
+============================================================
+🔧 Tool: changelog_add({"version": "1.2.1", "section": "Fixed", "entries": ["`coupons`: coupon expiry check excludes expiry date, fixing validity on expiry day", "`parser`: SKU normalization and quantity parsing strip surrounding whitespace", "`pricing`: quantize_cents rounds half up correctly", "`report`: total_revenue accumulates revenue correctly", "`shipping`: free shipping threshold uses net subtotal after discount", "`stock`: reserve raises InsufficientStockError on any shortfall", "`tax`: tax region lookup is case insensitive"], "date": "2026-12-02"})
+   → added 1.2.1 section to CHANGELOG.md
+
+============================================================
+🔄 Turn 43
+============================================================
+
+🤖 I fixed the following bugs:
+- Coupon expiry check now excludes the expiry date itself.
+- SKU normalization and quantity parsing strip surrounding whitespace.
+- Quantize cents rounds half up correctly.
+- Total revenue calculation accumulates correctly.
+- Free shipping threshold uses net subtotal after discount.
+- Stock reservation raises error on any shortfall.
+- Tax region lookup is case insensitive.
+
+The version was bumped from 1.2.0 to 1.2.1 and a changelog entry was added for these fixes with the release date 2026-12-02. All tests pass now.
+
+✅ Agent finished
