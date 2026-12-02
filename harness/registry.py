@@ -119,6 +119,7 @@ class Registry:
     catalog: dict[str, Tool] = field(default_factory=lambda: dict(CATALOG))
     skills: dict[str, Skill] = field(default_factory=load_skills)
     loaded: list[str] = field(default_factory=list)  # catalog tools whose schemas the model has seen
+    loaded_skills: set[str] = field(default_factory=set)
 
     def _mark_loaded(self, names: list[str]) -> None:
         self.loaded.extend(n for n in names if n not in self.loaded)
@@ -147,6 +148,7 @@ class Registry:
             hint = difflib.get_close_matches(name, list(self.skills), n=3)
             return f"Error: unknown skill '{name}'. Available: {', '.join(self.skills)}. Closest: {hint}"
         self._mark_loaded(skill.tools)
+        self.loaded_skills.add(name)
         return (
             f"{skill.body}\n\nTools of this skill (call them with call_tool):\n{self._schemas(skill.tools)}"
         )
@@ -156,7 +158,22 @@ class Registry:
         if tool is None:
             hint = difflib.get_close_matches(name, list(self.catalog), n=3)
             return f"Error: unknown tool '{name}'. Closest matches: {hint}. Use search_tools to find tools."
+        gate = self._skill_gate(tool.name)
+        if gate:
+            return gate
         return execute(tool, self.workdir, arguments)
+
+    def _skill_gate(self, name: str) -> str:
+        """A skill's tools run only after its procedure is in context; otherwise load it and ask to retry."""
+        if name in CORE_TOOLS:
+            return ""
+        owners = [s.name for s in self.skills.values() if name in s.tools]
+        if not owners or self.loaded_skills.intersection(owners):
+            return ""
+        return (
+            f"Not executed: `{name}` belongs to skill `{owners[0]}`, which was not loaded. It is loaded now; "
+            f"follow its procedure and repeat the call.\n\n{self.load_skill(owners[0])}"
+        )
 
     def loaded_schemas(self) -> str:
         return self._schemas(self.loaded)

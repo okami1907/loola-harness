@@ -44,8 +44,21 @@ def test_registry_search_and_skill_mark_tools_loaded(tmp_path: Path) -> None:
     assert reg.load_skill("release").startswith("Error: unknown skill")
 
 
+def test_skill_tool_is_gated_until_its_skill_is_loaded(tmp_path: Path) -> None:
+    reg = Registry(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.0.0"\n')
+    first = reg.call_tool("bump_version", {"part": "patch"})
+    assert first.startswith("Not executed") and "# Release notes" in first
+    assert "1.0.0" in (tmp_path / "pyproject.toml").read_text()
+    assert reg.call_tool("bump_version", {"part": "patch"}) == "version 1.0.0 -> 1.0.1"
+    assert reg.call_tool("read_file", {"path": "pyproject.toml"}).startswith(
+        "pyproject.toml"
+    )  # core: no gate
+
+
 def test_call_tool_returns_errors_to_model(tmp_path: Path) -> None:
     reg = Registry(tmp_path)
+    reg.loaded_skills.update(reg.skills)
     assert "Closest matches: ['read_file'" in reg.call_tool("read_fil", {})
     invalid = reg.call_tool("read_file", {})
     assert invalid.startswith("Error: invalid arguments for read_file: path") and '"start_line"' in invalid
@@ -58,6 +71,7 @@ def test_call_tool_returns_errors_to_model(tmp_path: Path) -> None:
 
 def test_edit_file_requires_unique_match(tmp_path: Path) -> None:
     reg = Registry(tmp_path)
+    reg.loaded_skills.update(reg.skills)
     (tmp_path / "f.py").write_text("a = 1\na = 1\n")
     assert "occurs 2 times" in reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1", "new": "b"})
     assert reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1\na", "new": "b"}) == "edited f.py"
@@ -65,6 +79,7 @@ def test_edit_file_requires_unique_match(tmp_path: Path) -> None:
 
 def test_release_tools(tmp_path: Path) -> None:
     reg = Registry(tmp_path)
+    reg.loaded_skills.update(reg.skills)
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "1.2.0"\n')
     (tmp_path / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.0] - 2026-11-20\n\n- old\n")
     assert reg.call_tool("bump_version", {"part": "patch"}) == "version 1.2.0 -> 1.2.1"
