@@ -1,4 +1,4 @@
-"""Build the markdown results table from runs/results.jsonl: `uv run python -m bench.report`."""
+"""Markdown results table: `uv run python -m bench.report [results.jsonl]` (default runs/results.jsonl)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ RESULTS = Path(__file__).resolve().parent.parent / "runs" / "results.jsonl"
 
 HEADER = (
     "| group | success | prompt tok (median) | uncached prompt tok | cached share | completion tok "
-    "| LLM calls | peak prompt | compactions per run | prefix kept | wall, s | failures |\n"
-    "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    "| LLM calls | peak prompt | compactions per run | prefix kept | wall, s | HTTP errors | failures |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 )
 
 
@@ -43,18 +43,28 @@ def row(label: str, rows: list[dict]) -> str:
         ", ".join(str(r.get("compactions", 0)) for r in rows),
         f"{statistics.fmean(kept):.3f}" if kept else "-",
         f"{median(rows, 'wall_s'):.0f}",
+        str(sum(r.get("http_errors", 0) for r in rows)),
         ", ".join(failures) or "-",
     ]
     return "| " + " | ".join(cells) + " |"
 
 
 def main() -> None:
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else RESULTS
     groups: dict[str, list[dict]] = defaultdict(list)
-    for line in RESULTS.read_text().splitlines():
+    for line in path.read_text().splitlines():
         r = json.loads(line)
         if not r["label"].startswith("smoke"):
             groups[r["label"]].append(r)
-    sys.stdout.write("\n".join([HEADER, *(row(k, v) for k, v in sorted(groups.items()))]) + "\n")
+    shas = sorted(
+        {
+            f"{r.get('git_sha', '?')}{'-dirty' if r.get('git_dirty') else ''}"
+            for g in groups.values()
+            for r in g
+        }
+    )
+    table = "\n".join([HEADER, *(row(k, v) for k, v in sorted(groups.items()))])
+    sys.stdout.write(f"{table}\n\nCode version: {', '.join(shas)}\n")
 
 
 if __name__ == "__main__":
