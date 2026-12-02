@@ -47,6 +47,7 @@ def check(workdir: Path, fixture: Path) -> dict[str, bool]:
         "tests_pass": tests_pass,
         "version_bumped": version == NEW_VERSION,
         "changelog_section": bool(m) and "### Fixed" in section,
-        "changelog_modules": all(f"`{mod}`" in section for mod in modules),
+        # `parser` and `inventory.parser` both name the module.
+        "changelog_modules": all(re.search(rf"`(?:\w+\.)*{mod}`", section) for mod in modules),
         "old_section_intact": old_section in changelog,
     }

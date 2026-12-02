@@ -73,7 +73,15 @@ def test_edit_file_requires_unique_match(tmp_path: Path) -> None:
     reg = Registry(tmp_path)
     reg.loaded_skills.update(reg.skills)
     (tmp_path / "f.py").write_text("a = 1\na = 1\n")
-    assert "occurs 2 times" in reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1", "new": "b"})
+    assert "occurs 2 times in f.py (lines [1, 2])" in reg.call_tool(
+        "edit_file", {"path": "f.py", "old": "a = 1", "new": "b"}
+    )
+    assert "not found" in reg.call_tool("edit_file", {"path": "f.py", "old": "zzz", "new": "b"})
+    broken = reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1\na", "new": "def ("})
+    assert broken.startswith("Error: not saved: the result would not parse")
+    assert (tmp_path / "f.py").read_text() == "a = 1\na = 1\n"
+    assert "would not parse" in reg.call_tool("write_file", {"path": "g.py", "content": "if:"})
+    assert reg.call_tool("write_file", {"path": "g.txt", "content": "if:"}).startswith("wrote")
     assert reg.call_tool("edit_file", {"path": "f.py", "old": "a = 1\na", "new": "b"}) == "edited f.py"
 
 

@@ -52,8 +52,19 @@ class WriteFile(BaseModel):
     content: str
 
 
+def _check_python(path: Path, text: str) -> None:
+    """Refuse to save a .py file that does not parse; the model gets the exact error instead."""
+    if path.suffix != ".py":
+        return
+    try:
+        compile(text, str(path.name), "exec")
+    except SyntaxError as e:
+        raise ToolError(f"not saved: the result would not parse ({e.msg} at line {e.lineno})") from e
+
+
 def write_file(wd: Path, a: WriteFile) -> str:
     p = safe_path(wd, a.path)
+    _check_python(p, a.content)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(a.content)
     return f"wrote {len(a.content)} characters to {a.path}"
@@ -69,9 +80,17 @@ def edit_file(wd: Path, a: EditFile) -> str:
     p = safe_path(wd, a.path)
     text = _read(p)
     n = text.count(a.old)
-    if n != 1:
-        raise ToolError(f"'old' text occurs {n} times in {a.path}; it must occur exactly once")
-    p.write_text(text.replace(a.old, a.new))
+    if n == 0:
+        raise ToolError(f"'old' text not found in {a.path}; re-read the file and copy the text exactly")
+    if n > 1:
+        lines = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(re.escape(a.old), text)]
+        raise ToolError(
+            f"'old' text occurs {n} times in {a.path} (lines {lines}); "
+            "include surrounding lines to make it unique"
+        )
+    new_text = text.replace(a.old, a.new)
+    _check_python(p, new_text)
+    p.write_text(new_text)
     return f"edited {a.path}"
 
 
