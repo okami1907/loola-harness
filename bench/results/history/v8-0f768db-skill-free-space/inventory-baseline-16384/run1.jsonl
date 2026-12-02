@@ -1,0 +1,17 @@
+{"call": 1, "status": 200, "tool_choice": "auto", "messages": 2, "prompt_tokens": 2262, "completion_tokens": 51, "cached_tokens": 1792, "prefix_kept": 0.0, "latency_s": 2.46, "rejected": false}
+{"call": 2, "status": 200, "tool_choice": "auto", "messages": 4, "prompt_tokens": 3612, "completion_tokens": 265, "cached_tokens": 2816, "prefix_kept": 1.0, "latency_s": 5.86, "rejected": false}
+{"call": 3, "status": 200, "tool_choice": "auto", "messages": 12, "prompt_tokens": 5169, "completion_tokens": 27, "cached_tokens": 3584, "prefix_kept": 1.0, "latency_s": 2.27, "rejected": false}
+{"call": 4, "status": 200, "tool_choice": "auto", "messages": 14, "prompt_tokens": 5448, "completion_tokens": 27, "cached_tokens": 5120, "prefix_kept": 1.0, "latency_s": 1.72, "rejected": false}
+{"call": 5, "status": 200, "tool_choice": "auto", "messages": 16, "prompt_tokens": 5747, "completion_tokens": 27, "cached_tokens": 5376, "prefix_kept": 1.0, "latency_s": 1.9, "rejected": false}
+{"call": 6, "status": 200, "tool_choice": "auto", "messages": 18, "prompt_tokens": 6048, "completion_tokens": 190, "cached_tokens": 5632, "prefix_kept": 1.0, "latency_s": 4.2, "rejected": false}
+{"call": 7, "status": 200, "tool_choice": "auto", "messages": 22, "prompt_tokens": 6811, "completion_tokens": 27, "cached_tokens": 6016, "prefix_kept": 1.0, "latency_s": 1.79, "rejected": false}
+{"call": 8, "status": 200, "tool_choice": "auto", "messages": 24, "prompt_tokens": 7088, "completion_tokens": 736, "cached_tokens": 6784, "prefix_kept": 1.0, "latency_s": 11.39, "rejected": false}
+{"call": 9, "status": 200, "tool_choice": "auto", "messages": 32, "prompt_tokens": 8284, "completion_tokens": 17, "cached_tokens": 7168, "prefix_kept": 1.0, "latency_s": 1.53, "rejected": false}
+{"call": 10, "status": 200, "tool_choice": "auto", "messages": 34, "prompt_tokens": 8594, "completion_tokens": 177, "cached_tokens": 8192, "prefix_kept": 1.0, "latency_s": 5.54, "rejected": false}
+{"call": 11, "status": 200, "tool_choice": "auto", "messages": 36, "prompt_tokens": 8786, "completion_tokens": 17, "cached_tokens": 8704, "prefix_kept": 1.0, "latency_s": 1.74, "rejected": false}
+{"call": 12, "status": 200, "tool_choice": "auto", "messages": 38, "prompt_tokens": 8826, "completion_tokens": 10, "cached_tokens": 8704, "prefix_kept": 1.0, "latency_s": 2.34, "rejected": false}
+{"call": 13, "status": 200, "tool_choice": "auto", "messages": 40, "prompt_tokens": 8886, "completion_tokens": 66, "cached_tokens": 8704, "prefix_kept": 1.0, "latency_s": 2.28, "rejected": false}
+{"call": 14, "status": 200, "tool_choice": "auto", "messages": 42, "prompt_tokens": 8966, "completion_tokens": 17, "cached_tokens": 8832, "prefix_kept": 1.0, "latency_s": 1.58, "rejected": false}
+{"call": 15, "status": 200, "tool_choice": "auto", "messages": 44, "prompt_tokens": 8999, "completion_tokens": 14, "cached_tokens": 8832, "prefix_kept": 1.0, "latency_s": 1.67, "rejected": false}
+{"call": 16, "status": 200, "tool_choice": "auto", "messages": 46, "prompt_tokens": 9036, "completion_tokens": 98, "cached_tokens": 8960, "prefix_kept": 1.0, "latency_s": 3.36, "rejected": false}
+{"call": 17, "status": 200, "tool_choice": "auto", "messages": 48, "prompt_tokens": 9155, "completion_tokens": 120, "cached_tokens": 8960, "prefix_kept": 1.0, "latency_s": 3.77, "rejected": false}
