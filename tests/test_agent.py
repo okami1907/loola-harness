@@ -203,7 +203,8 @@ def test_agent_compacts_with_cache_friendly_summary_request(tmp_path: Path) -> N
     assert summary_request[-1]["content"] == SUMMARY_PROMPT
     after = llm.requests[6][0]
     assert after[2]["content"].startswith(SUMMARY_HEADER) and "SUMMARY" in after[2]["content"]
-    assert agent.registry.loaded_skills == set()  # gate shows skill procedures again
+    assert agent.registry.loaded_skills == {"release-notes"}  # gate stays open: no "Not executed" turns
+    assert "# Release notes" in after[2]["content"]  # because the procedure is carried over verbatim
     assert [e["turn"] for e in result.journal if e.get("event") == "compaction"] == [6]
     assert sum(1 for m in result.journal if m.get("role") == "tool") == 6  # nothing lost from the journal
 

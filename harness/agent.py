@@ -121,8 +121,6 @@ class Agent:
                 result.journal.append(compacted[2])  # the summary note (after system + task)
                 result.compactions += 1
                 last_prompt = None
-                # Skill procedures were summarized away: the gate must show them again before their tools run.
-                self.registry.loaded_skills.clear()
 
             try:
                 reply = self.llm.chat(messages, self.tools)
@@ -178,9 +176,18 @@ class Agent:
         fits = context + estimate_tokens(SUMMARY_PROMPT) + SUMMARY_ANSWER_TOKENS < self.cfg.context_window
         schemas = self.registry.loaded_schemas()
         state = self._workspace_state()
-        fixed = estimate_tokens(self.tools) + (len(schemas) + len(state)) // 4
+        # Procedures of loaded skills are carried over verbatim, so the gate stays open without extra turns.
+        skills = "\n\n".join(
+            f"## {name}\n{self.registry.skills[name].body}" for name in sorted(self.registry.loaded_skills)
+        )
+        fixed = estimate_tokens(self.tools) + (len(schemas) + len(state) + len(skills)) // 4
         return self.compactor.compact(
-            messages, summarize if fits else None, schemas, workspace_state=state, fixed_tokens=fixed
+            messages,
+            summarize if fits else None,
+            schemas,
+            workspace_state=state,
+            skill_procedures=skills,
+            fixed_tokens=fixed,
         )
 
     def _workspace_state(self) -> str:
