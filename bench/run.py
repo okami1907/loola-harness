@@ -132,6 +132,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=sorted(VARIANTS), required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument(
+        "--first-run", type=int, default=1, help="Index of the first run (for parallel jobs)."
+    )
     parser.add_argument("--fixture", default="inventory", help="Directory name under bench/fixtures.")
     parser.add_argument("--label", help="Result group name (default: variant + window).")
     parser.add_argument("--no-window-limit", action="store_true", help="Do not stop on prompt > window.")
@@ -144,7 +147,7 @@ def main() -> None:
     suffix = f"-cat{args.distractors}" if args.distractors else ""
     label = args.label or f"{args.fixture}-{args.variant}-{limit}{suffix}"
     RESULTS.mkdir(exist_ok=True)
-    for i in range(1, args.runs + 1):
+    for i in range(args.first_run, args.first_run + args.runs):
         run_once(args.variant, FIXTURES / args.fixture, label, i, cfg, window, args.distractors)
 
 

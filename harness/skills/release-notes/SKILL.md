@@ -2,6 +2,7 @@
 name: release-notes
 description: Release checklist: bump the version and write the CHANGELOG entry after fixes.
 tools: [toml_get, bump_version, changelog_add, read_file]
+final: changelog_add
 ---
 # Release notes
 
