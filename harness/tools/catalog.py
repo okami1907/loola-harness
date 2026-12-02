@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from harness.tools.base import Tool, ToolError, run_process, safe_path
 
-TIMEOUT = 60.0
+TIMEOUT = 120.0
 
 
 def _read(path: Path) -> str:

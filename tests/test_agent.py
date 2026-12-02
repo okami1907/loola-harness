@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -75,7 +76,7 @@ def test_identical_calls_warn_then_stop(tmp_path: Path) -> None:
     llm = FakeLLM([reply(call(i, "bash", {"command": "true"})) for i in range(6)])
     result = Agent(CFG, llm, tmp_path).run("task")
     assert result.status == "loop" and result.turns == 5
-    assert "made 3 times recently" in result.messages[7]["content"]
+    assert "same results 3 times recently" in result.messages[7]["content"]
 
 
 def test_meta_tool_called_through_call_tool_with_namespace(tmp_path: Path) -> None:
@@ -154,10 +155,12 @@ def test_agent_compacts_with_cache_friendly_summary_request(tmp_path: Path) -> N
     def cat(i: int, prompt_tokens: int) -> Completion:
         return reply(call(i, "bash", {"command": f"cat big.txt # {i}"}), prompt_tokens=prompt_tokens)
 
-    # Context crosses 75% of the 4000-token window before turn 6.
-    turns = [cat(i, 500 + 600 * i) for i in range(5)]
+    # Context crosses 75% of the 8000-token window before turn 6; the summary request still fits.
+    turns = [cat(i, 1000 + 1200 * i) for i in range(5)]
     llm = FakeLLM([*turns, reply(content="SUMMARY"), cat(5, 1200), reply(content="fin")])
-    result = Agent(CFG, llm, tmp_path).run("task")
+    agent = Agent(dataclasses.replace(CFG, context_window=8000), llm, tmp_path)
+    agent.registry.loaded_skills.add("release-notes")
+    result = agent.run("task")
     assert result.status == "done" and result.compactions == 1
     before, (summary_request, choice) = llm.requests[4][0], llm.requests[5]
     assert choice == "none"
@@ -165,6 +168,33 @@ def test_agent_compacts_with_cache_friendly_summary_request(tmp_path: Path) -> N
     assert summary_request[-1]["content"] == SUMMARY_PROMPT
     after = llm.requests[6][0]
     assert after[2]["content"].startswith(SUMMARY_HEADER) and "SUMMARY" in after[2]["content"]
+    assert agent.registry.loaded_skills == set()  # gate shows skill procedures again
+    assert [e["turn"] for e in result.journal if e.get("event") == "compaction"] == [6]
+    assert sum(1 for m in result.journal if m.get("role") == "tool") == 6  # nothing lost from the journal
+
+
+def test_summary_that_would_not_fit_is_deterministic(tmp_path: Path) -> None:
+    (tmp_path / "big.txt").write_text("y" * 2000)
+    calls = [
+        reply(call(i, "bash", {"command": f"cat big.txt # {i}"}), prompt_tokens=p)
+        for i, p in [(0, 500), (1, 3200)]
+    ]
+    llm = FakeLLM([*calls, reply(content="fin")])  # no LLM summary reply is scripted: none may be requested
+    result = Agent(CFG, llm, tmp_path).run("task")
+    assert result.status == "done" and result.compactions == 1
+    assert all(choice == "auto" for _, choice in llm.requests)
+
+
+def test_same_call_with_new_result_is_not_a_loop(tmp_path: Path) -> None:
+    script = "n=$(cat n 2>/dev/null || echo 0); echo $((n+1)) > n; cat n"
+    llm = FakeLLM([*(reply(call(i, "bash", {"command": script})) for i in range(6)), reply(content="ok")])
+    assert Agent(CFG, llm, tmp_path).run("task").status == "done"
+
+
+def test_binary_output_does_not_crash(tmp_path: Path) -> None:
+    llm = FakeLLM([reply(call(1, "bash", {"command": "printf '\\377'"})), reply(content="ok")])
+    msgs = Agent(CFG, llm, tmp_path).run("task").messages
+    assert msgs[3]["content"] == "Exit code: 0\n\ufffd"
 
 
 class FakeResponse:

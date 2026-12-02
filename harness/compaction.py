@@ -94,7 +94,7 @@ class Compactor:
     def compact(
         self,
         messages: list[Message],
-        summarize: Callable[[list[Message]], str],
+        summarize: Callable[[list[Message]], str] | None,
         loaded_schemas: str = "",
         fixed_tokens: int = 0,
     ) -> list[Message] | None:
@@ -103,11 +103,12 @@ class Compactor:
             return None
         head, middle, tail = parts
         limit = int(SUMMARY_SHARE * self.window * 4)
-        try:
-            summary = summarize(messages).strip()
-        except LLMError as e:
-            log.warning("LLM summary failed (%s); using deterministic summary", e)
-            summary = ""
+        summary = ""
+        if summarize is not None:
+            try:
+                summary = summarize(messages).strip()
+            except LLMError as e:
+                log.warning("LLM summary failed (%s); using deterministic summary", e)
         summary = summary[:limit] if summary else deterministic_summary(middle, limit)
         note = f"{SUMMARY_HEADER}\n{summary}"
         if loaded_schemas:

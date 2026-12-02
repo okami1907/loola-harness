@@ -63,6 +63,8 @@ def run_process(argv: list[str], cwd: Path, timeout: float, stdin: str | None = 
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",  # binary output must not crash the run
         start_new_session=True,
     )
     try:

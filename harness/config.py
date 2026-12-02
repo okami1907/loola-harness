@@ -24,7 +24,7 @@ class Config:
     http_timeout: float = 120.0
     compact_threshold: float = 0.75
     compact_target: float = 0.40
-    command_timeout: float = 60.0
+    command_timeout: float = 120.0  # same as the original bash tool
 
     def __repr__(self) -> str:  # keep the key out of logs and tracebacks
         return f"Config(base_url={self.base_url!r}, model={self.model!r}, window={self.context_window})"
