@@ -3,7 +3,7 @@
 🔄 Turn 1
 ============================================================
 
-🤖 I will start by running the full test suite with pytest to get the list of failing tests and their error messages. This will help identify the bugs that need fixing.
+🤖 I will start by running the test suite with pytest to identify the failing tests and their error messages. This will help me understand the root causes of the failures.
 
 🔧 Tool: run_pytest({"args": ["-q"]})
    → Exit code: 1
@@ -23,18 +23,15 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ...
 ============================================================
 
 🤖 The test failures indicate several issues:
-1. SKU normalization fails due to trailing whitespace not being stripped.
-2. Quantize cents function does not round half up correctly.
-3. Percentage discount application does not round half up correctly.
-4. Total revenue calculation is incorrect, likely a bug in summing or unit price.
-5. Report building has incorrect total revenue, likely related to the above.
-6. Stock reservation does not raise InsufficientStockError when expected.
+1. SKU normalization does not strip whitespace before validation.
+2. Quantize cents rounding is not rounding half up correctly.
+3. Percentage discount rounding also does not round half up correctly.
+4. Total revenue calculation is incorrect, likely a bug in summing or multiplying quantities and prices.
+5. Stock reservation does not raise InsufficientStockError when expected.
 
-I will start by fixing the SKU normalization to strip whitespace before uppercasing and validating. Then I will fix the quantize_cents function to use ROUND_HALF_UP. Next, I will fix the apply_percentage_discount to use the corrected quantize_cents. Then I will investigate the total revenue and report building functions for bugs. Finally, I will fix the stock reservation logic to raise the error correctly.
+I will start by inspecting the relevant code for SKU normalization, quantize_cents, apply_percentage_discount, total_revenue, and stock reservation to identify the root causes. I will read the relevant code snippets from the files inventory/parser.py, inventory/pricing.py, inventory/report.py, and inventory/stock.py.
 
-I will begin with the SKU normalization fix. I will read the relevant code in inventory/parser.py around line 81.
-
-🔧 Tool: read_file({"path": "inventory/parser.py", "start_line": 70, "max_lines": 20})
+🔧 Tool: read_file({"path": "inventory/parser.py", "start_line": 70, "max_lines": 30})
    → inventory/parser.py (170 lines)
    70  
    71  
@@ -49,47 +46,191 @@ I will begin with the SKU normalization fix. I will read the relevant code in in
    80      if not SKU_PATTERN.match(sku):
    81          raise ParseError(...
 
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 20, "max_lines": 30})
+   → inventory/pricing.py (149 lines)
+   20  # Quantity thresholds and the percentage discount they unlock, highest first.
+   21  BULK_TIERS: tuple[tuple[int, Decimal], ...] = (
+   22      (100, Decimal("10")),
+   23      (50, Decimal("5")),
+   24      (10, Decimal("2")),
+   25  )
+   26  
+   27  
+   28  class PricingError(ValueError):
+   29      """Raised for invalid pricing inputs."""
+   30  
+   31  
+   32  def to_decimal(value: Decimal | int | str) -> Decimal:
+   33      """Convert a value to Decim...
+
+🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 30, "max_lines": 30})
+   → inventory/report.py (131 lines)
+   30              return ZERO
+   31          return self.revenue / self.units
+   32  
+   33  
+   34  @dataclass(frozen=True)
+   35  class Report:
+   36      """Aggregated figures for a batch of order lines."""
+   37  
+   38      line_count: int
+   39      total_units: int
+   40      total_revenue: Decimal
+   41      by_sku: dict[str, SkuSummary] = field(default_factory=dict)
+   42  
+   43  
+   44  def line_revenue(line: OrderLine) -> Decimal:
+   45      """Revenu...
+
+🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 30, "max_lines": 30})
+   → inventory/stock.py (182 lines)
+   30  class InsufficientStockError(StockError):
+   31      """Raised when a reservation exceeds the available quantity."""
+   32  
+   33      def __init__(self, sku: str, requested: int, available: int) -> None:
+   34          self.sku = sku
+   35          self.requested = requested
+   36          self.available = available
+   37          super().__init__(
+   38              f"cannot reserve {requested} of {sku}: only {available} available"
+   39          )
+   40 ...
+
 ============================================================
 🔄 Turn 3
 ============================================================
 
-🤖 The normalize_sku function uppercases the raw SKU but does not strip whitespace. The test failure shows the raw SKU has trailing whitespace. I will fix this by stripping whitespace before uppercasing.
+🤖 I have found the following issues in the code:
+- In parser.py, normalize_sku does not strip whitespace before uppercasing and validating.
+- In report.py, total_revenue does not accumulate but overwrites the total in the loop.
+- In stock.py, I need to check the reserve method to see why it does not raise InsufficientStockError.
+
+I will now read the full normalize_sku function and the parse_order_line function in parser.py to fix the SKU whitespace issue. Then I will read the full total_revenue function in report.py to fix the accumulation bug. Finally, I will read the reserve method in stock.py to fix the stock reservation error.
+
+🔧 Tool: read_file({"path": "inventory/parser.py", "start_line": 75, "max_lines": 20})
+   → inventory/parser.py (170 lines)
+   75  
+   76  
+   77  def normalize_sku(raw: str) -> str:
+   78      """Upper-case a SKU and validate its format."""
+   79      sku = raw.upper()
+   80      if not SKU_PATTERN.match(sku):
+   81          raise ParseError(f"invalid SKU {raw!r}")
+   82      return sku
+   83  
+   84  
+   85  def parse_quantity(raw: str) -> int:
+   86      """Parse a strictly positive integer quantity."""
+   87      if not raw.isdigit():
+   88          raise ParseError(f"invalid quant...
+
+🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 49, "max_lines": 10})
+   → inventory/report.py (131 lines)
+   49  def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
+   50      """Sum of revenue across all order lines."""
+   51      total = ZERO
+   52      for line in lines:
+   53          total = line_revenue(line)
+   54      return total
+   55  
+   56  
+   57  def total_units(lines: Iterable[OrderLine]) -> int:
+   58      """Total number of units across all order lines."""
+
+🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 70, "max_lines": 30})
+   → inventory/stock.py (182 lines)
+   70          self._levels: dict[str, StockLevel] = {}
+   71  
+   72      def __contains__(self, sku: object) -> bool:
+   73          return sku in self._levels
+   74  
+   75      def __len__(self) -> int:
+   76          return len(self._levels)
+   77  
+   78      def _level(self, sku: str) -> StockLevel:
+   79          try:
+   80              return self._levels[sku]
+   81          except KeyError:
+   82              raise UnknownSkuError(sku) from None
+   83  
+ ...
+
+============================================================
+🔄 Turn 4
+============================================================
+🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 120, "max_lines": 30})
+   → inventory/stock.py (182 lines)
+  120          shortfall = quantity - level.available
+  121          if shortfall > 1:
+  122              raise InsufficientStockError(sku, quantity, level.available)
+  123          level.reserved += quantity
+  124  
+  125      def reserve_many(self, items: Mapping[str, int]) -> None:
+  126          """Reserve several SKUs at once; either all succeed or none do."""
+  127          for sku, quantity in items.items():
+  128              if not self.can_reserve(sku, qu...
+
+============================================================
+🔄 Turn 5
+============================================================
+
+🤖 I have found a bug in stock.py in the reserve method: the condition to raise InsufficientStockError is "if shortfall > 1" but it should be "if shortfall >= 1" to raise the error when requested quantity exceeds available stock.
+
+I also found the total_revenue function in report.py that does not accumulate but overwrites the total in the loop.
+
+I found that normalize_sku in parser.py does not strip whitespace before uppercasing and validating.
+
+Next, I will fix these three bugs:
+- Add .strip() in normalize_sku before uppercasing.
+- Fix total_revenue to accumulate revenue.
+- Fix reserve method to raise InsufficientStockError correctly.
+
+Then I will check the quantize_cents and apply_percentage_discount functions in pricing.py for rounding issues.
 
 🔧 Tool: edit_file({"path": "inventory/parser.py", "old": "def normalize_sku(raw: str) -> str:\n    \"\"\"Upper-case a SKU and validate its format.\"\"\"\n    sku = raw.upper()\n    if not SKU_PATTERN.match(sku):\n        raise ParseError(f\"invalid SKU {raw!r}\")\n    return sku", "new": "def normalize_sku(raw: str) -> str:\n    \"\"\"Upper-case a SKU and validate its format.\"\"\"\n    sku = raw.strip().upper()\n    if not SKU_PATTERN.match(sku):\n        raise ParseError(f\"invalid SKU {raw!r}\")\n    return sku"})
    → edited inventory/parser.py
 
 ============================================================
-🔄 Turn 4
-============================================================
-
-🤖 Next, I will fix the quantize_cents function to round half up correctly. I will locate it in the codebase by searching for "def quantize_cents".
-
-🔧 Tool: grep({"pattern": "def quantize_cents"})
-   → inventory/pricing.py:54: def quantize_cents(amount: Decimal) -> Decimal:
-
-============================================================
-🔄 Turn 5
-============================================================
-🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 50, "max_lines": 10})
-   → inventory/pricing.py (149 lines)
-   50          raise PricingError(f"amount must be finite, got {value!r}")
-   51      return result
-   52  
-   53  
-   54  def quantize_cents(amount: Decimal) -> Decimal:
-   55      """Round an amount to whole cents."""
-   56      return amount.quantize(CENTS)
-   57  
-   58  
-   59  def validate_percent(percent: Decimal | int | str) -> Decimal:
-
-============================================================
 🔄 Turn 6
 ============================================================
+🔧 Tool: edit_file({"path": "inventory/report.py", "old": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total = line_revenue(line)\n    return total", "new": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total += line_revenue(line)\n    return total"})
+   → edited inventory/report.py
 
-🤖 The quantize_cents function rounds an amount to whole cents but does not specify the rounding mode. I will fix it to use ROUND_HALF_UP explicitly. I will check the definition of CENTS constant to confirm it is Decimal('0.01').
+============================================================
+🔄 Turn 7
+============================================================
+🔧 Tool: edit_file({"path": "inventory/stock.py", "old": "        if shortfall > 1:\n            raise InsufficientStockError(sku, quantity, level.available)", "new": "        if shortfall >= 1:\n            raise InsufficientStockError(sku, quantity, level.available)"})
+   → edited inventory/stock.py
 
-🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 10, "max_lines": 10})
+============================================================
+🔄 Turn 8
+============================================================
+
+🤖 I fixed three bugs:
+- In parser.py, normalize_sku now strips whitespace before uppercasing and validating.
+- In report.py, total_revenue now accumulates revenue instead of overwriting.
+- In stock.py, reserve method now raises InsufficientStockError correctly when requested quantity exceeds available.
+
+Next, I will read the quantize_cents and apply_percentage_discount functions in pricing.py to fix the rounding issues.
+
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 70, "max_lines": 30})
+   → inventory/pricing.py (149 lines)
+   70      """Reduce ``amount`` by ``percent`` percent and round to cents."""
+   71      value = to_decimal(amount)
+   72      rate = validate_percent(percent) / HUNDRED
+   73      return quantize_cents(value * (1 - rate))
+   74  
+   75  
+   76  def apply_fixed_discount(
+   77      amount: Decimal | int | str, discount: Decimal | int | str
+   78  ) -> Decimal:
+   79      """Subtract a fixed discount, never going below zero."""
+   80      value = to_decimal(amount...
+
+============================================================
+🔄 Turn 9
+============================================================
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 10, "max_lines": 20})
    → inventory/pricing.py (149 lines)
    10  
    11  from __future__ import annotations
@@ -101,159 +242,50 @@ I will begin with the SKU normalization fix. I will read the relevant code in in
    17  HUNDRED = Decimal("100")
    18  ZERO = Decimal("0")
    19  
+   20  # Quantity thresholds and the percentage discount they unlock, highest first.
+   21  BULK_TIERS: tuple[tuple[int, Decimal], ...] = (
+   22      (100, Decimal("10")),
+   23      (50, Decimal("5")),
+   24      (1...
 
 ============================================================
-🔄 Turn 7
+🔄 Turn 10
+============================================================
+🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 30, "max_lines": 40})
+   → inventory/pricing.py (149 lines)
+   30  
+   31  
+   32  def to_decimal(value: Decimal | int | str) -> Decimal:
+   33      """Convert a value to Decimal, rejecting floats and booleans.
+   34  
+   35      Floats are rejected because they cannot represent most cent amounts
+   36      exactly; pass a string such as ``"9.99"`` instead.
+   37      """
+   38      if isinstance(value, bool) or isinstance(value, float):
+   39          raise PricingError(f"unsupported amount type: {type(value).__name__}")...
+
+============================================================
+🔄 Turn 11
 ============================================================
 
-🤖 CENTS is Decimal("0.01") and ROUND_HALF_UP is imported. I will update quantize_cents to use rounding=ROUND_HALF_UP.
+🤖 The quantize_cents function currently rounds to cents but does not specify the rounding mode, which defaults to ROUND_HALF_EVEN. The tests expect ROUND_HALF_UP.
+
+I will fix quantize_cents to use ROUND_HALF_UP explicitly.
+
+The apply_percentage_discount function calls quantize_cents on the discounted value, so fixing quantize_cents should fix both rounding issues.
+
+I will now edit quantize_cents to specify rounding=ROUND_HALF_UP.
 
 🔧 Tool: edit_file({"path": "inventory/pricing.py", "old": "def quantize_cents(amount: Decimal) -> Decimal:\n    \"\"\"Round an amount to whole cents.\"\"\"\n    return amount.quantize(CENTS)", "new": "def quantize_cents(amount: Decimal) -> Decimal:\n    \"\"\"Round an amount to whole cents.\"\"\"\n    return amount.quantize(CENTS, rounding=ROUND_HALF_UP)"})
    → edited inventory/pricing.py
 
 ============================================================
-🔄 Turn 8
-============================================================
-
-🤖 Next, I will fix apply_percentage_discount to use the corrected quantize_cents function. I will locate it in inventory/pricing.py.
-
-🔧 Tool: grep({"pattern": "def apply_percentage_discount"})
-   → inventory/pricing.py:67: def apply_percentage_discount(
-
-============================================================
-🔄 Turn 9
-============================================================
-🔧 Tool: read_file({"path": "inventory/pricing.py", "start_line": 65, "max_lines": 10})
-   → inventory/pricing.py (149 lines)
-   65  
-   66  
-   67  def apply_percentage_discount(
-   68      amount: Decimal | int | str, percent: Decimal | int | str
-   69  ) -> Decimal:
-   70      """Reduce ``amount`` by ``percent`` percent and round to cents."""
-   71      value = to_decimal(amount)
-   72      rate = validate_percent(percent) / HUNDRED
-   73      return quantize_cents(value * (1 - rate))
-   74  
-
-============================================================
-🔄 Turn 10
-============================================================
-
-🤖 apply_percentage_discount calls quantize_cents on the discounted value, so fixing quantize_cents should fix this test as well.
-
-Next, I will investigate the total_revenue function which is likely in inventory/report.py or inventory/pricing.py. I will search for "def total_revenue".
-
-🔧 Tool: grep({"pattern": "def total_revenue"})
-   → inventory/report.py:49: def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
-
-============================================================
-🔄 Turn 11
-============================================================
-🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 45, "max_lines": 10})
-   → inventory/report.py (131 lines)
-   45      """Revenue contributed by a single order line."""
-   46      return line.unit_price * line.quantity
-   47  
-   48  
-   49  def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
-   50      """Sum of revenue across all order lines."""
-   51      total = ZERO
-   52      for line in lines:
-   53          total = line_revenue(line)
-   54      return total
-
-============================================================
 🔄 Turn 12
 ============================================================
 
-🤖 The total_revenue function has a bug: it assigns total = line_revenue(line) inside the loop instead of accumulating with +=. I will fix this.
+🤖 I fixed the rounding issues by specifying rounding=ROUND_HALF_UP in quantize_cents.
 
-🔧 Tool: edit_file({"path": "inventory/report.py", "old": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total = line_revenue(line)\n    return total", "new": "def total_revenue(lines: Iterable[OrderLine]) -> Decimal:\n    \"\"\"Sum of revenue across all order lines.\"\"\"\n    total = ZERO\n    for line in lines:\n        total += line_revenue(line)\n    return total"})
-   → edited inventory/report.py
-
-============================================================
-🔄 Turn 13
-============================================================
-
-🤖 Next, I will check the build_report function in inventory/report.py for similar bugs. I will search for "def build_report".
-
-🔧 Tool: grep({"pattern": "def build_report"})
-   → inventory/report.py:96: def build_report(lines: Sequence[OrderLine]) -> Report:
-
-============================================================
-🔄 Turn 14
-============================================================
-🔧 Tool: read_file({"path": "inventory/report.py", "start_line": 90, "max_lines": 20})
-   → inventory/report.py (131 lines)
-   90      if n <= 0:
-   91          return []
-   92      ranked = sorted(revenue_by_sku(lines).items(), key=lambda item: (-item[1], item[0]))
-   93      return ranked[:n]
-   94  
-   95  
-   96  def build_report(lines: Sequence[OrderLine]) -> Report:
-   97      """Build a full :class:`Report` for ``lines``."""
-   98      return Report(
-   99          line_count=len(lines),
-  100          total_units=total_units(lines),
-  101          total_revenue=total_revenue(li...
-
-============================================================
-🔄 Turn 15
-============================================================
-
-🤖 build_report calls total_revenue, total_units, and summarize_by_sku. Since total_revenue was fixed, the report total_revenue should be fixed as well.
-
-Finally, I will investigate the stock reservation tests failing due to missing InsufficientStockError. I will search for the reserve method in inventory/stock.py.
-
-🔧 Tool: grep({"pattern": "def reserve"})
-   → inventory/stock.py:99:     def reserved(self, sku: str) -> int:
-inventory/stock.py:116:     def reserve(self, sku: str, quantity: int) -> None:
-inventory/stock.py:125:     def reserve_many(self, items: Mapping[str, int]) -> None:
-
-============================================================
-🔄 Turn 16
-============================================================
-🔧 Tool: read_file({"path": "inventory/stock.py", "start_line": 110, "max_lines": 20})
-   → inventory/stock.py (182 lines)
-  110  
-  111      def can_reserve(self, sku: str, quantity: int) -> bool:
-  112          """Whether ``quantity`` units of ``sku`` could be reserved right now."""
-  113          _validate_quantity(quantity)
-  114          return sku in self._levels and quantity <= self._levels[sku].available
-  115  
-  116      def reserve(self, sku: str, quantity: int) -> None:
-  117          """Reserve ``quantity`` units for an order."""
-  118          _validate_quantity(quantity)...
-
-============================================================
-🔄 Turn 17
-============================================================
-
-🤖 In the reserve method, the condition to raise InsufficientStockError is "if shortfall > 1", which is incorrect. It should be "if shortfall > 0" to raise the error when requested quantity exceeds available stock. I will fix this.
-
-🔧 Tool: edit_file({"path": "inventory/stock.py", "old": "if shortfall > 1:\n    raise InsufficientStockError(sku, quantity, level.available)", "new": "if shortfall > 0:\n    raise InsufficientStockError(sku, quantity, level.available)"})
-   → Error: 'old' text not found in inventory/stock.py. Closest line 121, copy it exactly (whitespace matters): '        if shortfall > 1:'
-
-============================================================
-🔄 Turn 18
-============================================================
-🔧 Tool: edit_file({"path": "inventory/stock.py", "old": "        if shortfall > 1:\n            raise InsufficientStockError(sku, quantity, level.available)", "new": "        if shortfall > 0:\n            raise InsufficientStockError(sku, quantity, level.available)"})
-   → edited inventory/stock.py
-
-============================================================
-🔄 Turn 19
-============================================================
-
-🤖 I have fixed all identified bugs:
-- SKU normalization strips whitespace before uppercasing.
-- quantize_cents rounds half up correctly.
-- apply_percentage_discount uses corrected quantize_cents.
-- total_revenue accumulates correctly.
-- stock.reserve raises InsufficientStockError correctly.
-
-I will now run the full test suite again to verify all tests pass.
+Now I will run the full test suite again to verify all fixes.
 
 🔧 Tool: run_pytest({"args": ["-q"]})
    → Exit code: 1
@@ -269,21 +301,23 @@ tests/test_parser.py:35:
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ...
 
 ============================================================
-🔄 Turn 20
+🔄 Turn 13
 ============================================================
 
-🤖 The test failure now is due to parse_quantity not handling trailing whitespace in the quantity string. It calls isdigit() on raw which fails if there is trailing space.
+🤖 The test failure now is due to parse_quantity rejecting quantity strings with trailing whitespace.
 
-I will fix parse_quantity to strip whitespace before checking isdigit and converting to int.
+I will fix parse_quantity to strip whitespace before checking isdigit() and converting to int.
 
-🔧 Tool: edit_file({"path": "inventory/parser.py", "old": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)", "new": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    raw = raw.strip()\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)"})
+🔧 Tool: edit_file({"path": "inventory/parser.py", "old": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)\n    if quantity <= 0:\n        raise ParseError(f\"quantity must be positive, got {quantity}\")\n    if quantity > MAX_QUANTITY:\n        raise ParseError(f\"quantity {quantity} exceeds limit of {MAX_QUANTITY}\")\n    return quantity", "new": "def parse_quantity(raw: str) -> int:\n    \"\"\"Parse a strictly positive integer quantity.\"\"\"\n    raw = raw.strip()\n    if not raw.isdigit():\n        raise ParseError(f\"invalid quantity {raw!r}\")\n    quantity = int(raw)\n    if quantity <= 0:\n        raise ParseError(f\"quantity must be positive, got {quantity}\")\n    if quantity > MAX_QUANTITY:\n        raise ParseError(f\"quantity {quantity} exceeds limit of {MAX_QUANTITY}\")\n    return quantity"})
    → edited inventory/parser.py
 
 ============================================================
-🔄 Turn 21
+🔄 Turn 14
 ============================================================
 
-🤖 I will run the tests again to confirm all pass now.
+🤖 I fixed parse_quantity to strip whitespace before validation and conversion.
+
+I will run the tests again to confirm all are passing now.
 
 🔧 Tool: run_pytest({"args": ["-q"]})
    → Exit code: 0
@@ -291,7 +325,7 @@ I will fix parse_quantity to strip whitespace before checking isdigit and conver
 
 
 ============================================================
-🔄 Turn 22
+🔄 Turn 15
 ============================================================
 🔧 Tool: toml_get({"key_path": "project.version"})
    → "1.2.0"
@@ -306,9 +340,9 @@ I will fix parse_quantity to strip whitespace before checking isdigit and conver
 
 
 ============================================================
-🔄 Turn 23
+🔄 Turn 16
 ============================================================
-🔧 Tool: git_diff({"path": "inventory/parser.py"})
+🔧 Tool: git_diff({})
    → Exit code: 0
 diff --git a/inventory/parser.py b/inventory/parser.py
 index dbb9077..9f1d771 100644
@@ -326,94 +360,34 @@ index dbb9077..9f1d771 100644
 @@ -84,6 +84,7...
 
 ============================================================
-🔄 Turn 24
+🔄 Turn 17
 ============================================================
-🔧 Tool: git_diff({"path": "inventory/pricing.py"})
-   → Exit code: 0
-diff --git a/inventory/pricing.py b/inventory/pricing.py
-index 68c4217..6ade781 100644
---- a/inventory/pricing.py
-+++ b/inventory/pricing.py
-@@ -53,7 +53,7 @@ def to_decimal(value: Decimal | int | str) -> Decimal:
- 
- def quantize_cents(amount: Decimal) -> Decimal:
-     """Round an amount to whole cents."""
--    return amount.quantize(CENTS)
-+    return amount.quantize(CENTS, rounding=ROUND_HALF_UP)
- 
- 
- def validate_percent(percent: Decimal | int | str) -> Decimal:
-
-
-============================================================
-🔄 Turn 25
-============================================================
-🔧 Tool: git_diff({"path": "inventory/report.py"})
-   → Exit code: 0
-diff --git a/inventory/report.py b/inventory/report.py
-index 9075d92..144adf1 100644
---- a/inventory/report.py
-+++ b/inventory/report.py
-@@ -50,7 +50,7 @@ def total_revenue(lines: Iterable[OrderLine]) -> Decimal:
-     """Sum of revenue across all order lines."""
-     total = ZERO
-     for line in lines:
--        total = line_revenue(line)
-+        total += line_revenue(line)
-     return total
- 
- 
-
-
-============================================================
-🔄 Turn 26
-============================================================
-🔧 Tool: git_diff({"path": "inventory/stock.py"})
-   → Exit code: 0
-diff --git a/inventory/stock.py b/inventory/stock.py
-index 1605162..8d11346 100644
---- a/inventory/stock.py
-+++ b/inventory/stock.py
-@@ -118,7 +118,7 @@ class Inventory:
-         _validate_quantity(quantity)
-         level = self._level(sku)
-         shortfall = quantity - level.available
--        if shortfall > 1:
-+        if shortfall > 0:
-             raise InsufficientStockError(sku, quantity, level.available)
-         level.reserved += quantity
- 
-
-
-============================================================
-🔄 Turn 27
-============================================================
-🔧 Tool: git_commit({"message": "fix(parser): strip whitespace in SKU and quantity parsing\n\nfix(pricing): round cents half up correctly\n\nfix(report): accumulate total revenue correctly\n\nfix(stock): raise InsufficientStockError correctly when reserving"})
+🔧 Tool: git_commit({"message": "fix(parser): strip whitespace in normalize_sku and parse_quantity\n\nfix(report): accumulate total revenue correctly\n\nfix(pricing): use ROUND_HALF_UP in quantize_cents for correct rounding\n\nfix(stock): raise InsufficientStockError correctly when reserving more than available"})
    → Exit code: 0
 
 
 ============================================================
-🔄 Turn 28
+🔄 Turn 18
 ============================================================
 🔧 Tool: bump_version({"part": "patch"})
    → version 1.2.0 -> 1.2.1
 
 ============================================================
-🔄 Turn 29
+🔄 Turn 19
 ============================================================
-🔧 Tool: changelog_add({"version": "1.2.1", "section": "Fixed", "entries": ["`parser`: strip whitespace in SKU and quantity parsing to avoid parse errors", "`pricing`: round cents half up correctly in quantize_cents and apply_percentage_discount", "`report`: accumulate total revenue correctly in total_revenue function", "`stock`: raise InsufficientStockError correctly when reserving more stock than available"], "date": "2026-12-02"})
+🔧 Tool: changelog_add({"version": "1.2.1", "section": "Fixed", "entries": ["`parser`: strip whitespace in SKU normalization and quantity parsing to accept valid inputs with surrounding spaces", "`report`: fix total revenue calculation to sum all line revenues correctly", "`pricing`: fix rounding to use ROUND_HALF_UP for correct cent rounding", "`stock`: fix stock reservation to raise InsufficientStockError when requested quantity exceeds available stock"], "date": "2026-12-02"})
    → added 1.2.1 section to CHANGELOG.md
 
 ============================================================
-🔄 Turn 30
+🔄 Turn 20
 ============================================================
 
-🤖 I fixed these bugs:
-- SKU and quantity parsing now strip whitespace before validation.
-- quantize_cents and apply_percentage_discount round half up correctly.
-- total_revenue accumulates correctly instead of overwriting.
-- stock.reserve raises InsufficientStockError correctly when stock is insufficient.
+🤖 I fixed the following bugs:
+- In parser.py, SKU normalization and quantity parsing now strip whitespace before validation.
+- In report.py, total revenue calculation now correctly sums all line revenues.
+- In pricing.py, rounding now uses ROUND_HALF_UP to match expected behavior.
+- In stock.py, stock reservation correctly raises InsufficientStockError when requested quantity exceeds available stock.
 
-All tests pass now. The version was bumped to 1.2.1 and the fixes were recorded in the changelog with the release date 2026-12-02.
+I released these fixes as version 1.2.1 with a detailed changelog entry dated 2026-12-02. All tests now pass.
 
 ✅ Agent finished
