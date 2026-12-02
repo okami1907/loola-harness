@@ -135,3 +135,32 @@ def test_load_dotenv_does_not_touch_os_environ(tmp_path: Path, monkeypatch: pyte
     values = load_dotenv(tmp_path / ".env")
     assert values["LLM_API_KEY"] == "sk-test-dotenv" and values["LLM_MODEL"] == "from-env"
     assert "LLM_API_KEY" not in os.environ
+
+
+def test_changelog_add_requires_every_changed_module(tmp_path: Path) -> None:
+    import subprocess
+
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "tests").mkdir()
+    for f in ("pkg/alpha.py", "pkg/beta.py", "tests/test_alpha.py"):
+        (tmp_path / f).write_text("x = 1\n")
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n\n## [1.0.0] - 2026-01-01\n\n- old\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=tmp_path, check=True)
+    (tmp_path / "pkg/alpha.py").write_text("x = 2\n")
+    (tmp_path / "pkg/beta.py").write_text("x = 3\n")
+    subprocess.run(
+        [*git, "commit", "-qam", "fix beta"], cwd=tmp_path, check=True
+    )  # committed changes count too
+    (tmp_path / "tests/test_alpha.py").write_text("x = 4\n")  # tests need no entry
+    reg = Registry(tmp_path)
+    reg.loaded_skills.update(reg.skills)
+    args = {"version": "1.0.1", "section": "Fixed", "date": "2026-12-02", "entries": ["`alpha`: fixed"]}
+    before = (tmp_path / "CHANGELOG.md").read_text()
+    refused = reg.call_tool("changelog_add", args)
+    assert refused.startswith("Error: not written") and "['beta']" in refused
+    assert (tmp_path / "CHANGELOG.md").read_text() == before
+    ok = reg.call_tool("changelog_add", {**args, "entries": ["`pkg.alpha`: fixed", "`beta`: fixed"]})
+    assert ok == "added 1.0.1 section to CHANGELOG.md"

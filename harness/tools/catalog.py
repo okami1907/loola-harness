@@ -446,8 +446,45 @@ class ChangelogAdd(BaseModel):
     path: str = "CHANGELOG.md"
 
 
+def _git_lines(wd: Path, *args: str) -> list[str] | None:
+    out = run_process(["git", *args], wd, TIMEOUT)
+    if not out.startswith("Exit code: 0\n"):
+        return None
+    return [line for line in out.split("\n", 1)[1].splitlines() if line.strip()]
+
+
+def changed_modules(wd: Path, changelog: str) -> list[str]:
+    """Python modules changed since the changelog was last committed (committed, unstaged and new files).
+
+    Tests are excluded: they need no changelog entry. Outside a git repository nothing is enforced.
+    """
+    base = _git_lines(wd, "log", "-1", "--format=%H", "--", changelog)
+    if not base:
+        return []
+    changed = (_git_lines(wd, "diff", "--name-only", base[0]) or []) + (
+        _git_lines(wd, "ls-files", "--others", "--exclude-standard") or []
+    )
+    modules = {
+        Path(f).stem
+        for f in changed
+        if f.endswith(".py")
+        and Path(f).name != "__init__.py"
+        and not Path(f).name.startswith("test_")
+        and "tests" not in Path(f).parts
+    }
+    return sorted(modules)
+
+
 def changelog_add(wd: Path, a: ChangelogAdd) -> str:
     p = safe_path(wd, a.path)
+    # The rule lives in the tool, not in prose: every changed module needs an entry.
+    entries = " ".join(a.entries)
+    missing = [m for m in changed_modules(wd, a.path) if not re.search(rf"\b{re.escape(m)}\b", entries)]
+    if missing:
+        raise ToolError(
+            f"not written: no entry mentions changed module(s) {missing}. Add one entry per fixed bug for "
+            f'every changed module, e.g. "`{missing[0]}`: <what was fixed>".'
+        )
     text = _read(p) if p.exists() else "# Changelog\n"
     block = f"## [{a.version}] - {a.date}\n\n### {a.section}\n\n" + "".join(f"- {e}\n" for e in a.entries)
     m = re.search(r"^## \[", text, re.M)
